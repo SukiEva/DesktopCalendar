@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   Calendar,
   LayoutGrid,
@@ -14,9 +14,12 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Search,
   Settings,
+  SlidersHorizontal,
   Sun,
   Unlock,
+  X,
 } from 'lucide-vue-next';
 import QuadrantView from '@/components/QuadrantView.vue';
 import ListView from '@/components/ListView.vue';
@@ -27,10 +30,12 @@ import {
   createTodo,
   deleteTodo,
   getSettings,
+  listSources,
   listTodos,
   onOpenSettings,
   onTodosChanged,
   onWindowModeChanged,
+  reorderTodos,
   saveWindowLayout,
   setWindowLocked,
   setWindowMode,
@@ -40,26 +45,38 @@ import {
 } from '@/api/tauri';
 import {
   applyThemePreset,
+  getThemePresetName,
   resolveAppearance,
   resolveThemePreset,
 } from '@/themes/presets';
+import { currentLocale, setAppLocale, t } from '@/i18n';
 import {
   quadrantFlags,
+  sourceShowsInTodos,
   type CreateTodoInput,
+  type Locale,
   type Quadrant,
   type Schedule,
+  type SourceView,
   type ThemeMode,
   type Todo,
+  type TodoKind,
   type UpdateTodoInput,
   type WindowMode,
 } from '@/types/domain';
 
 const todos = ref<Todo[]>([]);
+const sources = ref<SourceView[]>([]);
+const searchQuery = ref('');
+const searchInputRef = ref<HTMLInputElement | null>(null);
+const filtersOpen = ref(false);
+const kindFilter = ref<'all' | TodoKind>('all');
+const sourceFilter = ref<'default' | 'local' | 'all'>('default');
 const refreshing = ref(false);
 const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
-const calendarMode = ref<'month' | 'week'>('month');
+const calendarMode = ref<'month' | 'week' | 'day'>('month');
 const windowMode = ref<WindowMode>('desktop');
 const themeMode = ref<ThemeMode>('light');
 const lightTheme = ref('claude-light');
@@ -85,8 +102,54 @@ function handleSystemThemeChange() {
   }
 }
 
+const sourceVisibilityMap = computed(() => {
+  const map = new Map<string, boolean>();
+  for (const s of sources.value) {
+    map.set(s.id, sourceShowsInTodos(s));
+  }
+  return map;
+});
+
+const hasActiveFilters = computed(
+  () => kindFilter.value !== 'all' || sourceFilter.value !== 'default',
+);
+
+const filteredTodos = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return todos.value.filter((todo) => {
+    if (sourceFilter.value === 'local' && todo.source_id !== null) return false;
+    if (sourceFilter.value === 'default' && todo.source_id !== null) {
+      const visible = sourceVisibilityMap.value.get(todo.source_id);
+      if (visible === false) return false;
+    }
+    if (kindFilter.value !== 'all' && todo.kind !== kindFilter.value) return false;
+    if (q) {
+      const inTitle = todo.title.toLowerCase().includes(q);
+      const inNotes = todo.notes.toLowerCase().includes(q);
+      if (!inTitle && !inNotes) return false;
+    }
+    return true;
+  });
+});
+
+function resetFilters() {
+  kindFilter.value = 'all';
+  sourceFilter.value = 'default';
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    if (leftCollapsed.value) leftCollapsed.value = false;
+    searchInputRef.value?.focus();
+    searchInputRef.value?.select();
+  }
+}
+
 async function refreshTodos() {
-  todos.value = await listTodos(true);
+  const [todoList, sourceList] = await Promise.all([listTodos(true), listSources()]);
+  todos.value = todoList;
+  sources.value = sourceList;
 }
 
 async function handleManualRefresh() {
@@ -108,13 +171,16 @@ onMounted(async () => {
   themeMode.value = settings.window.theme_mode ?? 'light';
   lightTheme.value = settings.window.light_theme ?? 'claude-light';
   darkTheme.value = settings.window.dark_theme ?? 'claude-dark';
+  setAppLocale(settings.window.locale ?? 'zh-CN');
   applyCurrentTheme();
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', handleSystemThemeChange);
+  window.addEventListener('keydown', handleGlobalKeydown);
 
   locked.value = settings.window.locked;
   opacity.value = settings.window.opacity;
+  document.documentElement.style.setProperty('--bg-alpha', String(opacity.value));
   splitRatio.value = settings.window.split_ratio;
   leftCollapsed.value = settings.window.left_collapsed;
   rightCollapsed.value = settings.window.right_collapsed;
@@ -136,6 +202,7 @@ onUnmounted(() => {
   unlistenWindowMode?.();
   unlistenOpenSettings?.();
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
+  window.removeEventListener('keydown', handleGlobalKeydown);
 });
 
 function selectThemeMode(next: ThemeMode) {
@@ -162,6 +229,11 @@ function selectDarkTheme(id: string) {
   void saveWindowLayout({ dark_theme: id, theme_mode: themeMode.value });
 }
 
+function selectLocale(next: Locale) {
+  setAppLocale(next);
+  void saveWindowLayout({ locale: next });
+}
+
 function toggleLightDark() {
   const current = resolveAppearance(themeMode.value);
   selectThemeMode(current === 'light' ? 'dark' : 'light');
@@ -171,12 +243,16 @@ function themeButtonTitle(): string {
   const active = resolveThemePreset(themeMode.value, lightTheme.value, darkTheme.value);
   const modeText =
     themeMode.value === 'system'
-      ? '跟随系统'
+      ? t('app.themeSystem')
       : themeMode.value === 'light'
-        ? '浅色'
-        : '深色';
-  const nextText = active.group === 'light' ? '深色' : '浅色';
-  return `${modeText} · ${active.name}，点击切换${nextText}`;
+        ? t('app.themeLight')
+        : t('app.themeDark');
+  const nextText = active.group === 'light' ? t('app.themeDark') : t('app.themeLight');
+  return t('app.themeToggleTitle', {
+    mode: modeText,
+    name: getThemePresetName(active, currentLocale.value),
+    next: nextText,
+  });
 }
 
 async function handleCreate(input: CreateTodoInput) {
@@ -201,6 +277,21 @@ async function handleToggleComplete(id: string, completed: boolean) {
 async function handleMoveQuadrant(id: string, q: Quadrant) {
   const flags = quadrantFlags(q);
   await updateTodo({ id, important: flags.important, urgent: flags.urgent });
+  await refreshTodos();
+}
+
+async function handleReorderInQuadrant(draggedId: string, q: Quadrant, orderedIds: string[]) {
+  const existing = todos.value.find((item) => item.id === draggedId);
+  const flags = quadrantFlags(q);
+  if (existing && (existing.important !== flags.important || existing.urgent !== flags.urgent)) {
+    await updateTodo({ id: draggedId, important: flags.important, urgent: flags.urgent });
+  }
+  await reorderTodos(orderedIds);
+  await refreshTodos();
+}
+
+async function handleReorderList(orderedIds: string[]) {
+  await reorderTodos(orderedIds);
   await refreshTodos();
 }
 
@@ -236,6 +327,7 @@ async function handleToggleLocked() {
 async function handleOpacityChange(e: Event) {
   const val = Number((e.target as HTMLInputElement).value);
   opacity.value = val;
+  document.documentElement.style.setProperty('--bg-alpha', String(val));
   await setWindowOpacity(val);
 }
 
@@ -263,7 +355,7 @@ function selectLeftTab(tab: 'quadrant' | 'list') {
   void saveWindowLayout({ left_tab: tab, left_collapsed: false });
 }
 
-function selectCalendarMode(mode: 'month' | 'week') {
+function selectCalendarMode(mode: 'month' | 'week' | 'day') {
   calendarMode.value = mode;
   void saveWindowLayout({ calendar_view: mode });
 }
@@ -288,13 +380,15 @@ function toggleRightCollapse() {
 </script>
 
 <template>
-  <div
-    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] text-[var(--ink)] backdrop-blur-xl transition-colors"
-    :style="{
-      backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
-      boxShadow: 'var(--shadow-window)',
-    }"
-  >
+  <div class="relative h-full w-full">
+    <div
+      class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] text-[var(--ink)] backdrop-blur-xl transition-colors"
+      :style="{
+        backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
+        boxShadow: 'var(--shadow-window)',
+        textShadow: opacity < 0.72 ? 'var(--glass-text-shadow)' : 'none',
+      }"
+    >
     <!-- Claude-inspired Warm Minimal Top Bar -->
     <header
       class="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] px-4"
@@ -306,7 +400,7 @@ function toggleRightCollapse() {
             <Calendar class="h-3.5 w-3.5" />
           </div>
           <span class="font-editorial text-[15px] font-semibold tracking-tight text-[var(--ink-strong)]">
-            DesktopCalendar
+            {{ t('app.name') }}
           </span>
         </div>
 
@@ -322,7 +416,7 @@ function toggleRightCollapse() {
             @click="selectLeftTab('quadrant')"
           >
             <LayoutGrid class="h-3.5 w-3.5" />
-            <span>四象限</span>
+            <span>{{ t('app.quadrant') }}</span>
           </button>
           <button
             type="button"
@@ -335,17 +429,20 @@ function toggleRightCollapse() {
             @click="selectLeftTab('list')"
           >
             <ListTodo class="h-3.5 w-3.5" />
-            <span>列表</span>
+            <span>{{ t('app.list') }}</span>
           </button>
         </div>
       </div>
 
       <div class="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-        <label class="flex items-center gap-1.5 text-[11px]" title="背景透明度">
-          <span>透明</span>
+        <label
+          class="flex items-center gap-1.5 text-[11px]"
+          :title="t('app.opacityTitle', { pct: Math.round(opacity * 100) })"
+        >
+          <span>{{ t('app.opacity') }}</span>
           <input
             type="range"
-            min="0.45"
+            min="0.2"
             max="1"
             step="0.02"
             :value="opacity"
@@ -357,7 +454,7 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
-          title="刷新待办数据"
+          :title="t('app.refreshTitle')"
           :disabled="refreshing"
           @click="handleManualRefresh"
         >
@@ -378,11 +475,11 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
-          title="打开设置（外部来源、主题与提醒）"
+          :title="t('app.settingsTitle')"
           @click="sourcesOpen = true"
         >
           <Settings class="h-3.5 w-3.5 text-[var(--accent)]" />
-          <span>设置</span>
+          <span>{{ t('app.settings') }}</span>
         </button>
 
         <button
@@ -393,12 +490,12 @@ function toggleRightCollapse() {
               ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
               : 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink-secondary)] hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]'
           "
-          :title="windowMode === 'desktop' ? '当前已嵌入桌面，点击浮起置顶' : '当前浮起置顶，点击钉回桌面'"
+          :title="windowMode === 'desktop' ? t('app.modeDesktopTitle') : t('app.modeFloatingTitle')"
           @click="handleToggleWindowMode"
         >
           <Pin v-if="windowMode === 'desktop'" class="h-3.5 w-3.5" />
           <PinOff v-else class="h-3.5 w-3.5" />
-          <span>{{ windowMode === 'desktop' ? '嵌入桌面' : '浮起置顶' }}</span>
+          <span>{{ windowMode === 'desktop' ? t('app.modeDesktop') : t('app.modeFloating') }}</span>
         </button>
 
         <button
@@ -409,7 +506,7 @@ function toggleRightCollapse() {
               ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
               : 'text-[var(--ink-muted)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]'
           "
-          :title="locked ? '已锁定位置，点击解锁' : '锁定窗口位置'"
+          :title="locked ? t('app.unlockTitle') : t('app.lockTitle')"
           @click="handleToggleLocked"
         >
           <Lock v-if="locked" class="h-3.5 w-3.5" />
@@ -420,7 +517,7 @@ function toggleRightCollapse() {
           <button
             type="button"
             class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
-            :title="leftCollapsed ? '展开左栏' : '折叠左栏'"
+            :title="leftCollapsed ? t('app.expandLeft') : t('app.collapseLeft')"
             @click="toggleLeftCollapse"
           >
             <PanelLeftOpen v-if="leftCollapsed" class="h-3.5 w-3.5" />
@@ -429,7 +526,7 @@ function toggleRightCollapse() {
           <button
             type="button"
             class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
-            :title="rightCollapsed ? '展开日历栏' : '折叠日历栏'"
+            :title="rightCollapsed ? t('app.expandRight') : t('app.collapseRight')"
             @click="toggleRightCollapse"
           >
             <PanelRightOpen v-if="rightCollapsed" class="h-3.5 w-3.5" />
@@ -443,32 +540,152 @@ function toggleRightCollapse() {
     <main class="flex min-h-0 flex-1 overflow-hidden p-3.5">
       <div
         v-if="!leftCollapsed"
-        class="min-h-0 min-w-0 overflow-hidden"
+        class="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden"
         :style="{ width: rightCollapsed ? '100%' : `${splitRatio * 100}%` }"
       >
-        <QuadrantView
-          v-if="leftTab === 'quadrant'"
-          :todos="todos"
-          @open-create="openCreateModal"
-          @toggle-complete="handleToggleComplete"
-          @move-quadrant="handleMoveQuadrant"
-          @edit="openEditModal"
-          @delete="handleDelete"
-        />
-        <ListView
-          v-else
-          :todos="todos"
-          @open-create="openCreateModal"
-          @toggle-complete="handleToggleComplete"
-          @edit="openEditModal"
-          @delete="handleDelete"
-        />
+        <!-- Compact Search & Filter Bar -->
+        <div class="shrink-0 space-y-1.5">
+          <div class="flex items-center gap-1.5">
+            <div class="relative flex-1">
+              <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+              <input
+                ref="searchInputRef"
+                v-model="searchQuery"
+                type="text"
+                :placeholder="t('filter.searchPlaceholder')"
+                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] py-1.5 pr-7 pl-8 text-xs text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none transition focus:border-[var(--accent)] focus:bg-[var(--surface)]"
+              />
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-[var(--ink-muted)] transition hover:text-[var(--ink-strong)]"
+                :title="t('filter.clearSearch')"
+                @click="searchQuery = ''"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="relative flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition"
+              :class="
+                filtersOpen || hasActiveFilters
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                  : 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink-secondary)] hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]'
+              "
+              @click="filtersOpen = !filtersOpen"
+            >
+              <SlidersHorizontal class="h-3.5 w-3.5" />
+              <span>{{ t('filter.toggleFilters') }}</span>
+              <span
+                v-if="hasActiveFilters"
+                class="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+              />
+            </button>
+          </div>
+
+          <!-- Collapsible Filter Pills -->
+          <div
+            v-if="filtersOpen"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-[11px]"
+          >
+            <div class="flex flex-wrap items-center gap-1.5">
+              <div class="flex rounded-lg bg-[var(--recessed)] p-0.5">
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="kindFilter = 'all'"
+                >
+                  {{ t('filter.kindAll') }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'task' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="kindFilter = 'task'"
+                >
+                  {{ t('filter.kindTask') }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'meeting' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="kindFilter = 'meeting'"
+                >
+                  {{ t('filter.kindMeeting') }}
+                </button>
+              </div>
+
+              <div class="flex rounded-lg bg-[var(--recessed)] p-0.5">
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'default' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="sourceFilter = 'default'"
+                >
+                  {{ t('filter.sourceDefault') }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'local' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="sourceFilter = 'local'"
+                >
+                  {{ t('filter.sourceLocal') }}
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  @click="sourceFilter = 'all'"
+                >
+                  {{ t('filter.sourceAll') }}
+                </button>
+              </div>
+            </div>
+
+            <button
+              v-if="hasActiveFilters"
+              type="button"
+              class="text-[11px] font-medium text-[var(--accent-ink)] hover:underline"
+              @click="resetFilters"
+            >
+              {{ t('filter.reset') }}
+            </button>
+          </div>
+        </div>
+
+        <div class="min-h-0 flex-1 overflow-hidden">
+          <QuadrantView
+            v-if="leftTab === 'quadrant'"
+            :todos="filteredTodos"
+            :searching="Boolean(searchQuery.trim())"
+            @open-create="openCreateModal"
+            @toggle-complete="handleToggleComplete"
+            @move-quadrant="handleMoveQuadrant"
+            @reorder-in-quadrant="handleReorderInQuadrant"
+            @edit="openEditModal"
+            @delete="handleDelete"
+          />
+          <ListView
+            v-else
+            :todos="filteredTodos"
+            :searching="Boolean(searchQuery.trim())"
+            @open-create="openCreateModal"
+            @toggle-complete="handleToggleComplete"
+            @reorder="handleReorderList"
+            @edit="openEditModal"
+            @delete="handleDelete"
+          />
+        </div>
       </div>
 
       <div
         v-if="!leftCollapsed && !rightCollapsed"
         class="mx-2.5 w-1 shrink-0 cursor-col-resize rounded-full bg-[var(--border)] transition hover:bg-[var(--accent)]"
-        title="拖动调节分栏比例"
+        :title="t('app.resizeTitle')"
         @mousedown.prevent="startResize"
       />
 
@@ -483,6 +700,7 @@ function toggleRightCollapse() {
         />
       </div>
     </main>
+    </div>
 
     <TodoEditorModal
       :state="todoModal"
@@ -497,11 +715,13 @@ function toggleRightCollapse() {
       :theme-mode="themeMode"
       :light-theme="lightTheme"
       :dark-theme="darkTheme"
+      :locale="currentLocale"
       @close="sourcesOpen = false"
       @synced="refreshTodos"
       @update:theme-mode="selectThemeMode"
       @update:light-theme="selectLightTheme"
       @update:dark-theme="selectDarkTheme"
+      @update:locale="selectLocale"
     />
   </div>
 </template>

@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Bell, Calendar, ExternalLink, Link2, Trash2, Video, X } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
 import { openExternalUrl } from '@/api/tauri';
+import { t } from '@/i18n';
 import {
   formatLocalDate,
   type CreateTodoInput,
@@ -44,15 +45,15 @@ const endDateTime = ref('');
 const remindBefore = ref<RemindMinutes | null>(null);
 const errorMsg = ref('');
 
-const REMIND_OPTIONS: Array<{ value: RemindMinutes | null; label: string }> = [
-  { value: null, label: '不提醒' },
-  { value: 0, label: '准时' },
-  { value: 5, label: '提前 5 分钟' },
-  { value: 10, label: '提前 10 分钟' },
-  { value: 15, label: '提前 15 分钟' },
-  { value: 30, label: '提前 30 分钟' },
-  { value: 60, label: '提前 1 小时' },
-];
+const REMIND_OPTIONS = computed<Array<{ value: RemindMinutes | null; label: string }>>(() => [
+  { value: null, label: t('editor.remindNone') },
+  { value: 0, label: t('editor.remind0') },
+  { value: 5, label: t('editor.remind5') },
+  { value: 10, label: t('editor.remind10') },
+  { value: 15, label: t('editor.remind15') },
+  { value: 30, label: t('editor.remind30') },
+  { value: 60, label: t('editor.remind60') },
+]);
 
 function unixToLocalInput(unixSec: number): string {
   const d = new Date(unixSec * 1000);
@@ -165,21 +166,21 @@ function handleSubmit() {
 
   const trimmedTitle = title.value.trim();
   if (!trimmedTitle) {
-    errorMsg.value = '标题不能为空';
+    errorMsg.value = t('editor.errTitle');
     return;
   }
 
   let schedule: Schedule = { kind: 'none' };
   if (scheduleKind.value === 'all_day') {
     if (!startDate.value || !endDate.value || endDate.value < startDate.value) {
-      errorMsg.value = '结束日期不能早于开始日期';
+      errorMsg.value = t('editor.errEndDate');
       return;
     }
     schedule = { kind: 'all_day', start_date: startDate.value, end_date: endDate.value };
   } else if (scheduleKind.value === 'timed') {
     const startMs = Date.parse(startDateTime.value);
     if (Number.isNaN(startMs)) {
-      errorMsg.value = '请填写有效的开始时间';
+      errorMsg.value = t('editor.errStartTime');
       return;
     }
     const startSec = Math.floor(startMs / 1000);
@@ -187,28 +188,28 @@ function handleSubmit() {
     if (endDateTime.value) {
       const endMs = Date.parse(endDateTime.value);
       if (Number.isNaN(endMs)) {
-        errorMsg.value = '请填写有效的结束时间';
+        errorMsg.value = t('editor.errEndAfterStart');
         return;
       }
       endSec = Math.floor(endMs / 1000);
       if (endSec <= startSec) {
-        errorMsg.value = '结束时间必须晚于开始时间';
+        errorMsg.value = t('editor.errEndAfterStart');
         return;
       }
     }
     if (kind.value === 'meeting' && endSec === null) {
-      errorMsg.value = '会议必须设置结束时间（用于结束后自动完成）';
+      errorMsg.value = t('editor.errMeetingEnd');
       return;
     }
     schedule = { kind: 'timed', start_at: startSec, end_at: endSec };
   } else if (kind.value === 'meeting') {
-    errorMsg.value = '会议必须选择定时排期';
+    errorMsg.value = t('editor.errMeetingEnd');
     return;
   }
 
   const trimmedLink = link.value.trim();
   if (trimmedLink && !/^https?:\/\//i.test(trimmedLink)) {
-    errorMsg.value = '链接需以 http:// 或 https:// 开头';
+    errorMsg.value = t('editor.errLink');
     return;
   }
 
@@ -264,13 +265,13 @@ function handleKeydown(e: KeyboardEvent) {
           <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[var(--accent)]" />
           <Calendar v-else class="h-4 w-4 text-[var(--sage)]" />
           <h3 class="font-editorial text-base font-semibold text-[var(--ink-strong)]">
-            {{ isEditMode ? '编辑待办' : '新建待办' }}
+            {{ isEditMode ? t('editor.editTitle') : t('editor.createTitle') }}
           </h3>
           <span
             v-if="isFromExternal"
             class="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]"
           >
-            外部来源同步
+            {{ t('editor.externalBadge') }}
           </span>
         </div>
         <button
@@ -284,12 +285,12 @@ function handleKeydown(e: KeyboardEvent) {
 
       <form class="space-y-3.5 text-xs" @submit.prevent="handleSubmit">
         <div>
-          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">标题</label>
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">{{ t('editor.titleLabel') }}</label>
           <input
             ref="titleInputRef"
             v-model="title"
             type="text"
-            placeholder="准备做什么？"
+            :placeholder="t('editor.titlePlaceholder')"
             class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -297,8 +298,8 @@ function handleKeydown(e: KeyboardEvent) {
         <div class="grid grid-cols-2 gap-2.5">
           <div>
             <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-              <span>类型</span>
-              <InfoTooltip text="任务需手动勾选完成；会议必须设置起止时间，结束时间过后会自动勾选完成（可手动撤销，不会重复勾回）。" />
+              <span>{{ t('editor.kind') }}</span>
+              <InfoTooltip :text="t('editor.meetingTip')" />
             </label>
             <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
               <button
@@ -307,7 +308,7 @@ function handleKeydown(e: KeyboardEvent) {
                 :class="kind === 'task' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
                 @click="kind = 'task'"
               >
-                任务
+                {{ t('editor.kindTask') }}
               </button>
               <button
                 type="button"
@@ -315,18 +316,14 @@ function handleKeydown(e: KeyboardEvent) {
                 :class="kind === 'meeting' ? 'bg-[var(--surface)] text-[var(--accent-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
                 @click="kind = 'meeting'"
               >
-                会议
+                {{ t('editor.kindMeeting') }}
               </button>
             </div>
           </div>
 
           <div>
             <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-              <span>四象限</span>
-              <InfoTooltip
-                align="right"
-                text="由「重要」与「紧急」两个开关组合决定待办所在的四象限，不会随排期自动变化。"
-              />
+              <span>{{ t('editor.quadrant') }}</span>
             </label>
             <div class="flex gap-1.5">
               <button
@@ -339,7 +336,7 @@ function handleKeydown(e: KeyboardEvent) {
                 "
                 @click="important = !important"
               >
-                重要
+                {{ t('editor.important') }}
               </button>
               <button
                 type="button"
@@ -351,7 +348,7 @@ function handleKeydown(e: KeyboardEvent) {
                 "
                 @click="urgent = !urgent"
               >
-                紧急
+                {{ t('editor.urgent') }}
               </button>
             </div>
           </div>
@@ -359,8 +356,7 @@ function handleKeydown(e: KeyboardEvent) {
 
         <div>
           <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-            <span>排期</span>
-            <InfoTooltip text="无排期只显示在四象限和列表；全天按纯日期展示在日历；定时支持精确时间段与系统提醒。" />
+            <span>{{ t('editor.schedule') }}</span>
           </label>
           <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
             <button
@@ -370,7 +366,7 @@ function handleKeydown(e: KeyboardEvent) {
               :class="scheduleKind === 'none' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'none'"
             >
-              无排期
+              {{ t('editor.schedNone') }}
             </button>
             <button
               type="button"
@@ -379,7 +375,7 @@ function handleKeydown(e: KeyboardEvent) {
               :class="scheduleKind === 'all_day' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'all_day'"
             >
-              全天
+              {{ t('editor.schedAllDay') }}
             </button>
             <button
               type="button"
@@ -387,14 +383,14 @@ function handleKeydown(e: KeyboardEvent) {
               :class="scheduleKind === 'timed' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'timed'"
             >
-              定时
+              {{ t('editor.schedTimed') }}
             </button>
           </div>
         </div>
 
         <div v-if="scheduleKind === 'all_day'" class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">开始日期</label>
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">{{ t('editor.startDate') }}</label>
             <input
               v-model="startDate"
               type="date"
@@ -402,7 +398,7 @@ function handleKeydown(e: KeyboardEvent) {
             />
           </div>
           <div>
-            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">结束日期</label>
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">{{ t('editor.endDate') }}</label>
             <input
               v-model="endDate"
               type="date"
@@ -414,7 +410,7 @@ function handleKeydown(e: KeyboardEvent) {
         <div v-if="scheduleKind === 'timed'" class="space-y-2.5">
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label class="mb-1 block font-medium text-[var(--ink-secondary)]">开始时间</label>
+              <label class="mb-1 block font-medium text-[var(--ink-secondary)]">{{ t('editor.startTime') }}</label>
               <input
                 v-model="startDateTime"
                 type="datetime-local"
@@ -423,7 +419,7 @@ function handleKeydown(e: KeyboardEvent) {
             </div>
             <div>
               <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-                <span>结束时间</span>
+                <span>{{ t('editor.endTime') }}</span>
                 <span v-if="kind === 'meeting'" class="text-[var(--accent)]">*</span>
               </label>
               <input
@@ -436,7 +432,8 @@ function handleKeydown(e: KeyboardEvent) {
 
           <div class="flex items-center gap-2">
             <Bell class="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span class="font-medium text-[var(--ink-secondary)]">提醒</span>
+            <span class="font-medium text-[var(--ink-secondary)]">{{ t('editor.reminder') }}</span>
+            <InfoTooltip :text="t('editor.reminderTip')" />
             <select
               v-model="remindBefore"
               class="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
@@ -450,8 +447,7 @@ function handleKeydown(e: KeyboardEvent) {
 
         <div>
           <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-            <span>链接</span>
-            <InfoTooltip text="选填会议或文档链接（http:// 或 https://），保存后可在日历、四象限和列表直接点击打开。" />
+            <span>{{ t('editor.link') }}</span>
           </label>
           <div class="flex gap-1.5">
             <div class="relative flex-1">
@@ -459,7 +455,7 @@ function handleKeydown(e: KeyboardEvent) {
               <input
                 v-model="link"
                 type="url"
-                placeholder="https://..."
+                :placeholder="t('editor.linkPlaceholder')"
                 class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-3 pl-8 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
               />
             </div>
@@ -467,24 +463,22 @@ function handleKeydown(e: KeyboardEvent) {
               v-if="link.trim()"
               type="button"
               class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
-              title="在浏览器中打开链接"
               @click="openExternalUrl(link)"
             >
               <ExternalLink class="h-3.5 w-3.5" />
-              <span>打开</span>
+              <span>{{ t('editor.open') }}</span>
             </button>
           </div>
         </div>
 
         <div>
           <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-            <span>备注</span>
-            <InfoTooltip text="纯文本备注仅保留在本地，即使该待办来自外部同步也不会被下次同步覆盖。" />
+            <span>{{ t('editor.notes') }}</span>
           </label>
           <textarea
             v-model="notes"
             rows="3"
-            placeholder="纯文本备注..."
+            :placeholder="t('editor.notesPlaceholder')"
             class="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -501,9 +495,9 @@ function handleKeydown(e: KeyboardEvent) {
             @click="emit('delete', state.todo.id)"
           >
             <Trash2 class="h-3.5 w-3.5" />
-            <span>删除</span>
+            <span>{{ t('editor.delete') }}</span>
           </button>
-          <span v-else class="text-[10px] text-[var(--ink-muted)]">⌘/Ctrl + Enter 快捷创建</span>
+          <span v-else class="text-[10px] text-[var(--ink-muted)]">⌘/Ctrl + Enter</span>
 
           <div class="flex gap-2">
             <button
@@ -511,13 +505,13 @@ function handleKeydown(e: KeyboardEvent) {
               class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)]"
               @click="emit('close')"
             >
-              取消
+              {{ t('editor.cancel') }}
             </button>
             <button
               type="submit"
               class="rounded-xl bg-[var(--accent)] px-4 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
             >
-              {{ isEditMode ? '保存' : '创建' }}
+              {{ isEditMode ? t('editor.save') : t('editor.create') }}
             </button>
           </div>
         </footer>
