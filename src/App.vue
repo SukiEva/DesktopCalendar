@@ -11,8 +11,8 @@ import {
   PanelRightOpen,
   Pin,
   PinOff,
+  Settings,
   Unlock,
-  Webhook,
 } from 'lucide-vue-next';
 import QuadrantView from '@/components/QuadrantView.vue';
 import ListView from '@/components/ListView.vue';
@@ -24,6 +24,7 @@ import {
   deleteTodo,
   getSettings,
   listTodos,
+  onOpenSettings,
   onTodosChanged,
   onWindowModeChanged,
   saveWindowLayout,
@@ -57,6 +58,7 @@ const splitRatio = ref(0.46);
 
 let unlistenTodos: (() => void) | null = null;
 let unlistenWindowMode: (() => void) | null = null;
+let unlistenOpenSettings: (() => void) | null = null;
 
 async function refreshTodos() {
   todos.value = await listTodos(true);
@@ -78,11 +80,15 @@ onMounted(async () => {
   unlistenWindowMode = await onWindowModeChanged((mode) => {
     windowMode.value = mode;
   });
+  unlistenOpenSettings = await onOpenSettings(() => {
+    sourcesOpen.value = true;
+  });
 });
 
 onUnmounted(() => {
   unlistenTodos?.();
   unlistenWindowMode?.();
+  unlistenOpenSettings?.();
 });
 
 async function handleCreate(input: CreateTodoInput) {
@@ -245,11 +251,11 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10 hover:text-slate-100"
-          title="外部来源与接口设置"
+          title="打开设置（外部来源、常规与提醒）"
           @click="sourcesOpen = true"
         >
-          <Webhook class="h-3.5 w-3.5 text-sky-400" />
-          <span>来源</span>
+          <Settings class="h-3.5 w-3.5 text-sky-400" />
+          <span>设置</span>
         </button>
 
         <button

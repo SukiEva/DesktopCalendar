@@ -401,3 +401,10 @@ export async function onWindowModeChanged(cb: (mode: WindowMode) => void): Promi
     cb(event.payload.mode);
   });
 }
+
+export async function onOpenSettings(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen('ui:open_settings', () => cb());
+}

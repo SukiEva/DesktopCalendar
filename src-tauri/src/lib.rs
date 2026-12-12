@@ -121,10 +121,13 @@ pub fn run() {
             // System tray icon & menu
             let toggle_item =
                 MenuItem::with_id(app, "toggle_mode", "切换浮起 / 嵌入桌面", true, None::<&str>)?;
+            let settings_item =
+                MenuItem::with_id(app, "open_settings", "设置...", true, None::<&str>)?;
             let quit_item =
                 MenuItem::with_id(app, "quit", "退出 DesktopCalendar", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let tray_menu = Menu::with_items(app, &[&toggle_item, &sep, &quit_item])?;
+            let tray_menu =
+                Menu::with_items(app, &[&toggle_item, &settings_item, &sep, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
@@ -132,6 +135,14 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "toggle_mode" => {
                         let _ = commands::toggle_window_mode_internal(app);
+                    }
+                    "open_settings" => {
+                        let _ = commands::apply_and_persist_window_mode(
+                            app,
+                            &app.state::<Arc<Database>>(),
+                            crate::domain::WindowMode::Floating,
+                        );
+                        let _ = app.emit("ui:open_settings", ());
                     }
                     "quit" => {
                         app.exit(0);
