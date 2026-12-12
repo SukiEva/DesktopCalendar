@@ -66,6 +66,17 @@ impl Database {
             )?;
             tx.commit()?;
         }
+        // Ensure sort_order exists on existing local dev DBs
+        let has_sort_order: bool = conn
+            .prepare("PRAGMA table_info(todos)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .any(|name| name == "sort_order");
+        if !has_sort_order {
+            conn.execute_batch(
+                "ALTER TABLE todos ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         Ok(())
     }
 
@@ -80,17 +91,17 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        created_at, updated_at
+                        sort_order, created_at, updated_at
                  FROM todos
-                 ORDER BY created_at DESC"
+                 ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
             } else {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        created_at, updated_at
+                        sort_order, created_at, updated_at
                  FROM todos
                  WHERE completed_at IS NULL
-                 ORDER BY created_at DESC"
+                 ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
             };
             let mut stmt = conn.prepare(sql)?;
             let rows = stmt.query_map([], map_todo_row)?;
@@ -223,6 +234,21 @@ impl Database {
         })
     }
 
+    pub fn reorder_todos(&self, ordered_ids: &[String]) -> Result<(), DomainError> {
+        let now = Utc::now().timestamp();
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            for (idx, id) in ordered_ids.iter().enumerate() {
+                tx.execute(
+                    "UPDATE todos SET sort_order = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, (idx as i64) + 1, now],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// One-shot auto-complete for ended meetings (respects manual undo).
     pub fn auto_complete_ended_meetings(&self, now_utc: i64) -> Result<usize, DomainError> {
         self.with_conn(|conn| {
@@ -268,7 +294,7 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        created_at, updated_at
+                        sort_order, created_at, updated_at
                  FROM todos
                  WHERE schedule_kind = 'timed'
                    AND completed_at IS NULL
@@ -551,7 +577,7 @@ fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
         "SELECT id, title, notes, link, kind, important, urgent,
                 schedule_kind, start_date, end_date, start_at, end_at,
                 remind_before_minutes, completed_at, source_id, external_id,
-                created_at, updated_at
+                sort_order, created_at, updated_at
          FROM todos WHERE id = ?1",
         params![id],
         map_todo_row,
@@ -589,8 +615,9 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
         completed_at: row.get(13)?,
         source_id: row.get(14)?,
         external_id: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
+        sort_order: row.get(16)?,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
     })
 }
 

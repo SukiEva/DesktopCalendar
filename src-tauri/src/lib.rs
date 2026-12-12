@@ -276,6 +276,7 @@ pub fn run() {
             commands::update_todo,
             commands::toggle_todo_complete,
             commands::delete_todo,
+            commands::reorder_todos,
             commands::get_settings,
             commands::update_settings,
             commands::regenerate_push_token,

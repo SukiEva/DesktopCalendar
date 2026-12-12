@@ -82,6 +82,17 @@ pub fn delete_todo(
 }
 
 #[tauri::command]
+pub fn reorder_todos(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    ordered_ids: Vec<String>,
+) -> Result<(), ApiError> {
+    db.reorder_todos(&ordered_ids).map_err(ApiError::from)?;
+    let _ = app.emit("todos:changed", TodosChangedPayload { reason: "reorder" });
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_settings(db: State<'_, Arc<Database>>) -> Result<AppSettings, ApiError> {
     db.get_settings().map_err(ApiError::from)
 }
@@ -175,6 +186,7 @@ pub struct WindowLayoutPatch {
     pub theme_mode: Option<String>,
     pub light_theme: Option<String>,
     pub dark_theme: Option<String>,
+    pub locale: Option<String>,
 }
 
 fn is_valid_theme_id(v: &str) -> bool {
@@ -218,6 +230,11 @@ pub fn save_window_layout(
     if let Some(v) = patch.dark_theme {
         if is_valid_theme_id(&v) {
             settings.window.dark_theme = v;
+        }
+    }
+    if let Some(v) = patch.locale {
+        if matches!(v.as_str(), "zh-CN" | "en-US") {
+            settings.window.locale = v;
         }
     }
     db.save_settings(&settings).map_err(ApiError::from)?;

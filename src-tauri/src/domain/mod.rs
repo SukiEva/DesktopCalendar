@@ -78,6 +78,8 @@ pub struct Todo {
     pub completed_at: Option<i64>,
     pub source_id: Option<SourceId>,
     pub external_id: Option<String>,
+    #[serde(default)]
+    pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -213,6 +215,8 @@ pub struct WindowSettings {
     pub light_theme: String,
     #[serde(default = "default_dark_theme")]
     pub dark_theme: String,
+    #[serde(default = "default_locale")]
+    pub locale: String,
 }
 
 fn default_theme_mode() -> String {
@@ -225,6 +229,10 @@ fn default_light_theme() -> String {
 
 fn default_dark_theme() -> String {
     "claude-dark".to_string()
+}
+
+fn default_locale() -> String {
+    "zh-CN".to_string()
 }
 
 impl Default for WindowSettings {
@@ -245,6 +253,7 @@ impl Default for WindowSettings {
             theme_mode: default_theme_mode(),
             light_theme: default_light_theme(),
             dark_theme: default_dark_theme(),
+            locale: default_locale(),
         }
     }
 }
