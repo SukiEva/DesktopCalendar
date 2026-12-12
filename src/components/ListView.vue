@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ChevronDown, ChevronRight, ExternalLink, GripVertical, Plus, Trash2, Video } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2, Video } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
+import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -21,7 +22,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   openCreate: [draft: Partial<CreateTodoInput>];
   toggleComplete: [id: string, completed: boolean];
-  reorder: [orderedIds: string[]];
   edit: [todo: Todo];
   delete: [id: string];
 }>();
@@ -39,7 +39,6 @@ const collapsedGroups = ref<Record<GroupKey, boolean>>({
   unscheduled: true,
 });
 const completedExpanded = ref(false);
-const dragOverCard = ref<{ id: string; pos: 'before' | 'after' } | null>(null);
 
 const GROUP_META = computed<Array<{ key: GroupKey; label: string; color: string }>>(() => [
   { key: 'overdue', label: t('list.overdue'), color: 'text-[#C5503B]' },
@@ -100,14 +99,19 @@ const allGroups = computed(() => {
     buckets[classifyTodo(todo, todayStr, tomorrowStr, next7Str)].push(todo);
   }
 
+  function scheduleTimeKey(todo: Todo): number {
+    if (todo.schedule.kind === 'timed') return todo.schedule.start_at;
+    if (todo.schedule.kind === 'all_day') {
+      return Math.floor(new Date(`${todo.schedule.start_date}T00:00:00`).getTime() / 1000);
+    }
+    return Number.MAX_SAFE_INTEGER;
+  }
+
   for (const key of Object.keys(buckets) as GroupKey[]) {
     buckets[key].sort((a, b) => {
-      const aOrdered = a.sort_order > 0;
-      const bOrdered = b.sort_order > 0;
-      if (aOrdered && bOrdered && a.sort_order !== b.sort_order) {
-        return a.sort_order - b.sort_order;
-      }
-      if (aOrdered !== bOrdered) return aOrdered ? -1 : 1;
+      const ta = scheduleTimeKey(a);
+      const tb = scheduleTimeKey(b);
+      if (ta !== tb) return ta - tb;
       const qa = quadrantRank(deriveQuadrant(a));
       const qb = quadrantRank(deriveQuadrant(b));
       if (qa !== qb) return qa - qb;
@@ -197,36 +201,11 @@ const completedTodos = computed(() =>
 );
 
 function onDragStart(e: DragEvent, todo: Todo) {
-  e.dataTransfer?.setData('text/todo-id', todo.id);
-  e.dataTransfer!.effectAllowed = 'move';
+  beginTodoDrag(e, todo.id);
 }
 
 function onDragEnd() {
-  dragOverCard.value = null;
-}
-
-function onCardDragOver(e: DragEvent, todo: Todo) {
-  const el = e.currentTarget as HTMLElement;
-  const rect = el.getBoundingClientRect();
-  const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-  dragOverCard.value = { id: todo.id, pos };
-}
-
-function onCardDrop(e: DragEvent, targetTodo: Todo, groupItems: Todo[]) {
-  const pos = dragOverCard.value?.id === targetTodo.id ? dragOverCard.value.pos : 'after';
-  dragOverCard.value = null;
-
-  const draggedId = e.dataTransfer?.getData('text/todo-id');
-  if (!draggedId || draggedId === targetTodo.id) return;
-
-  // Reorder across all active groups preserving relative group order
-  const ids = groupItems.map((i) => i.id);
-  if (!ids.includes(draggedId)) return;
-  const remaining = ids.filter((id) => id !== draggedId);
-  const targetIdx = remaining.indexOf(targetTodo.id);
-  if (targetIdx === -1) return;
-  remaining.splice(pos === 'before' ? targetIdx : targetIdx + 1, 0, draggedId);
-  emit('reorder', remaining);
+  clearTodoDrag();
 }
 
 function scheduleBadge(todo: Todo): string | null {
@@ -289,21 +268,10 @@ function scheduleBadge(todo: Todo): string | null {
             v-for="todo in group.items"
             :key="todo.id"
             draggable="true"
-            class="group flex min-w-0 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
-            :class="[
-              dragOverCard?.id === todo.id && dragOverCard.pos === 'before'
-                ? 'border-t-2 border-t-[var(--accent)]'
-                : '',
-              dragOverCard?.id === todo.id && dragOverCard.pos === 'after'
-                ? 'border-b-2 border-b-[var(--accent)]'
-                : '',
-            ]"
+            class="group flex min-w-0 cursor-grab items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)] active:cursor-grabbing"
             @dragstart="onDragStart($event, todo)"
             @dragend="onDragEnd"
-            @dragover.prevent.stop="onCardDragOver($event, todo)"
-            @drop.prevent.stop="onCardDrop($event, todo, group.items)"
           >
-            <GripVertical class="h-3.5 w-3 shrink-0 cursor-grab text-[var(--ink-faint)] opacity-0 transition group-hover:opacity-70" />
             <button
               type="button"
               class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] transition hover:border-[var(--accent)]"

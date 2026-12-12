@@ -4,6 +4,12 @@ import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video } from 'lucide-vue
 import { openExternalUrl } from '@/api/tauri';
 import { currentLocale, t } from '@/i18n';
 import {
+  beginTodoDrag,
+  clearTodoDrag,
+  isLeavingContainer,
+  readDraggedTodoId,
+} from '@/utils/dragState';
+import {
   deriveQuadrant,
   formatLocalDate,
   formatTimeHm,
@@ -426,13 +432,29 @@ function openCreateOnDate(dateStr: string) {
 }
 
 function onDragStart(e: DragEvent, todo: Todo) {
-  e.dataTransfer?.setData('text/todo-id', todo.id);
-  e.dataTransfer!.effectAllowed = 'move';
+  beginTodoDrag(e, todo.id);
+}
+
+function onDragEnd() {
+  dragOverKey.value = null;
+  clearTodoDrag();
+}
+
+function onTargetDragOver(e: DragEvent, key: string) {
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  dragOverKey.value = key;
+}
+
+function onTargetDragLeave(e: DragEvent, key: string) {
+  if (isLeavingContainer(e) && dragOverKey.value === key) {
+    dragOverKey.value = null;
+  }
 }
 
 function onDropDate(e: DragEvent, dateStr: string) {
   dragOverKey.value = null;
-  const todoId = e.dataTransfer?.getData('text/todo-id');
+  const todoId = readDraggedTodoId(e);
+  clearTodoDrag();
   if (!todoId) return;
   const existing = props.todos.find((t) => t.id === todoId);
   if (existing && existing.schedule.kind === 'timed') {
@@ -474,7 +496,8 @@ function onDropDate(e: DragEvent, dateStr: string) {
 
 function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
   dragOverKey.value = null;
-  const todoId = e.dataTransfer?.getData('text/todo-id');
+  const todoId = readDraggedTodoId(e);
+  clearTodoDrag();
   if (!todoId) return;
   const existing = props.todos.find((t) => t.id === todoId);
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -601,8 +624,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               cell.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
               dragOverKey === cell.dateStr ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
             ]"
-            @dragover.prevent="dragOverKey = cell.dateStr"
-            @dragleave="dragOverKey = null"
+            @dragover.prevent="onTargetDragOver($event, cell.dateStr)"
+            @dragleave="onTargetDragLeave($event, cell.dateStr)"
             @drop.prevent="onDropDate($event, cell.dateStr)"
           >
             <div class="mb-0.5 flex shrink-0 items-center justify-between">
@@ -653,6 +676,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                       : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90'
                 "
                 @dragstart="onDragStart($event, todo)"
+                @dragend="onDragEnd"
                 @click="emit('edit', todo)"
               >
                 <Video v-if="todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
@@ -694,6 +718,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 width: `calc(${(bar.colSpan / 7) * 100}% - ${(bar.continuesLeft ? 0 : 3) + (bar.continuesRight ? 0 : 3)}px)`,
               }"
               @dragstart="onDragStart($event, bar.todo)"
+              @dragend="onDragEnd"
               @click="emit('edit', bar.todo)"
             >
               <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
@@ -729,8 +754,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
             dragOverKey === `allday-${day.dateStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
           ]"
-          @dragover.prevent="dragOverKey = `allday-${day.dateStr}`"
-          @dragleave="dragOverKey = null"
+          @dragover.prevent="onTargetDragOver($event, `allday-${day.dateStr}`)"
+          @dragleave="onTargetDragLeave($event, `allday-${day.dateStr}`)"
           @drop.prevent="onDropDate($event, day.dateStr)"
         >
           <div class="mb-1 flex items-start justify-between gap-0.5">
@@ -813,8 +838,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               class="border-b border-[var(--border-grid)] transition-colors"
               :class="dragOverKey === `${day.dateStr}-${h}` ? 'bg-[var(--accent-soft)]' : ''"
               :style="{ height: `${WEEK_HOUR_HEIGHT}px` }"
-              @dragover.prevent="dragOverKey = `${day.dateStr}-${h}`"
-              @dragleave="dragOverKey = null"
+              @dragover.prevent="onTargetDragOver($event, `${day.dateStr}-${h}`)"
+              @dragleave="onTargetDragLeave($event, `${day.dateStr}-${h}`)"
               @drop.prevent="onDropTimelineHour($event, day.dateStr, h)"
             />
 
@@ -860,6 +885,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 width: `calc(${(1 / item.totalCols) * 100}% - 4px)`,
               }"
               @dragstart="onDragStart($event, item.todo)"
+              @dragend="onDragEnd"
               @click.stop="emit('edit', item.todo)"
             >
               <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex min-w-0 items-center justify-between gap-0.5 text-[9px] tracking-tighter opacity-85">
@@ -893,8 +919,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       <div
         class="flex shrink-0 items-start gap-2.5 border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2"
         :class="dragOverKey === `allday-${activeDayStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : ''"
-        @dragover.prevent="dragOverKey = `allday-${activeDayStr}`"
-        @dragleave="dragOverKey = null"
+        @dragover.prevent="onTargetDragOver($event, `allday-${activeDayStr}`)"
+        @dragleave="onTargetDragLeave($event, `allday-${activeDayStr}`)"
         @drop.prevent="onDropDate($event, activeDayStr)"
       >
         <span class="mt-0.5 w-10 shrink-0 text-[10px] font-medium text-[var(--ink-muted)]">{{ t('calendar.allDay') }}</span>
@@ -969,8 +995,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               class="border-b border-[var(--border-grid)] transition-colors"
               :class="dragOverKey === `${activeDayStr}-${h}` ? 'bg-[var(--accent-soft)]' : ''"
               :style="{ height: `${DAY_HOUR_HEIGHT}px` }"
-              @dragover.prevent="dragOverKey = `${activeDayStr}-${h}`"
-              @dragleave="dragOverKey = null"
+              @dragover.prevent="onTargetDragOver($event, `${activeDayStr}-${h}`)"
+              @dragleave="onTargetDragLeave($event, `${activeDayStr}-${h}`)"
               @drop.prevent="onDropTimelineHour($event, activeDayStr, h)"
             />
 
@@ -1019,6 +1045,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 width: `calc(${(1 / item.totalCols) * 100}% - 12px)`,
               }"
               @dragstart="onDragStart($event, item.todo)"
+              @dragend="onDragEnd"
               @click.stop="emit('edit', item.todo)"
             >
               <div class="flex min-w-0 items-center justify-between gap-2">

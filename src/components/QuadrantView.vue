@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ExternalLink, GripVertical, Maximize2, Minimize2, Plus, Trash2, Video } from 'lucide-vue-next';
+import { Check, ExternalLink, Maximize2, Minimize2, Plus, Trash2, Video } from 'lucide-vue-next';
+import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
+import {
+  beginTodoDrag,
+  clearTodoDrag,
+  isLeavingContainer,
+  readDraggedTodoId,
+} from '@/utils/dragState';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -22,7 +29,6 @@ const emit = defineEmits<{
   openCreate: [draft: Partial<CreateTodoInput>];
   toggleComplete: [id: string, completed: boolean];
   moveQuadrant: [id: string, quadrant: Quadrant];
-  reorderInQuadrant: [draggedId: string, quadrant: Quadrant, orderedIds: string[]];
   edit: [todo: Todo];
   delete: [id: string];
 }>();
@@ -31,7 +37,6 @@ const showCompleted = ref(false);
 const scope = ref<'recent' | 'all'>('recent');
 const focusedQuadrant = ref<Quadrant | null>(null);
 const dragOverQuadrant = ref<Quadrant | null>(null);
-const dragOverCard = ref<{ id: string; pos: 'before' | 'after' } | null>(null);
 
 const QUADRANTS = computed<
   Array<{
@@ -114,12 +119,6 @@ const grouped = computed(() => {
   }
   for (const q of ['Q1', 'Q2', 'Q3', 'Q4'] as Quadrant[]) {
     buckets[q].sort((a, b) => {
-      const aOrdered = a.sort_order > 0;
-      const bOrdered = b.sort_order > 0;
-      if (aOrdered && bOrdered && a.sort_order !== b.sort_order) {
-        return a.sort_order - b.sort_order;
-      }
-      if (aOrdered !== bOrdered) return aOrdered ? -1 : 1;
       const ka = scheduleSortKey(a);
       const kb = scheduleSortKey(b);
       if (ka !== kb) return ka - kb;
@@ -152,43 +151,29 @@ function openQuickCreate(q: Quadrant) {
 }
 
 function onDragStart(e: DragEvent, todo: Todo) {
-  e.dataTransfer?.setData('text/todo-id', todo.id);
-  e.dataTransfer!.effectAllowed = 'move';
+  beginTodoDrag(e, todo.id);
 }
 
 function onDragEnd() {
   dragOverQuadrant.value = null;
-  dragOverCard.value = null;
+  clearTodoDrag();
 }
 
-function onCardDragOver(e: DragEvent, todo: Todo, q: Quadrant) {
+function onQuadrantDragOver(e: DragEvent, q: Quadrant) {
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   dragOverQuadrant.value = q;
-  const el = e.currentTarget as HTMLElement;
-  const rect = el.getBoundingClientRect();
-  const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-  dragOverCard.value = { id: todo.id, pos };
 }
 
-function onCardDrop(e: DragEvent, targetTodo: Todo, q: Quadrant) {
-  const pos = dragOverCard.value?.id === targetTodo.id ? dragOverCard.value.pos : 'after';
-  dragOverQuadrant.value = null;
-  dragOverCard.value = null;
-
-  const draggedId = e.dataTransfer?.getData('text/todo-id');
-  if (!draggedId || draggedId === targetTodo.id) return;
-
-  const ids = grouped.value[q].map((item) => item.id).filter((id) => id !== draggedId);
-  const targetIdx = ids.indexOf(targetTodo.id);
-  if (targetIdx === -1) return;
-  const insertAt = pos === 'before' ? targetIdx : targetIdx + 1;
-  ids.splice(insertAt, 0, draggedId);
-  emit('reorderInQuadrant', draggedId, q, ids);
+function onQuadrantDragLeave(e: DragEvent, q: Quadrant) {
+  if (isLeavingContainer(e) && dragOverQuadrant.value === q) {
+    dragOverQuadrant.value = null;
+  }
 }
 
 function onDropQuadrant(e: DragEvent, q: Quadrant) {
   dragOverQuadrant.value = null;
-  dragOverCard.value = null;
-  const todoId = e.dataTransfer?.getData('text/todo-id');
+  const todoId = readDraggedTodoId(e);
+  clearTodoDrag();
   if (!todoId) return;
   emit('moveQuadrant', todoId, q);
 }
@@ -198,13 +183,13 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
   <div class="flex h-full flex-col gap-2">
     <div class="flex items-center justify-between gap-2 px-0.5 text-[11px] text-[var(--ink-muted)]">
       <div class="flex items-center gap-1.5">
-        <div class="flex rounded-lg bg-[var(--recessed)] p-0.5">
+        <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
           <button
             type="button"
-            class="rounded-md px-2 py-0.5 font-medium transition"
+            class="rounded-lg px-2 py-0.5 font-medium transition"
             :class="
               scope === 'recent' && !searching
-                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             :title="t('quadrant.scopeRecentTitle')"
@@ -214,10 +199,10 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
           </button>
           <button
             type="button"
-            class="rounded-md px-2 py-0.5 font-medium transition"
+            class="rounded-lg px-2 py-0.5 font-medium transition"
             :class="
               scope === 'all' || searching
-                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             :title="t('quadrant.scopeAllTitle')"
@@ -229,8 +214,17 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
         <span class="hidden truncate xl:inline">{{ t('quadrant.hint') }}</span>
       </div>
 
-      <label class="flex shrink-0 cursor-pointer items-center gap-1.5 hover:text-[var(--ink)]">
-        <input v-model="showCompleted" type="checkbox" class="accent-[var(--accent)]" />
+      <label
+        class="flex shrink-0 cursor-pointer items-center gap-1.5 select-none hover:text-[var(--ink)]"
+        @click="showCompleted = !showCompleted"
+      >
+        <ToggleSwitch
+          :model-value="showCompleted"
+          size="sm"
+          :aria-label="t('quadrant.showCompleted')"
+          @click.stop
+          @update:model-value="showCompleted = $event"
+        />
         <span>{{ t('quadrant.showCompleted') }}</span>
       </label>
     </div>
@@ -247,8 +241,8 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
           q.cardClass,
           dragOverQuadrant === q.key ? 'ring-2 ring-[var(--accent)]' : '',
         ]"
-        @dragover.prevent="dragOverQuadrant = q.key"
-        @dragleave="dragOverQuadrant = null"
+        @dragover.prevent="onQuadrantDragOver($event, q.key)"
+        @dragleave="onQuadrantDragLeave($event, q.key)"
         @drop.prevent="onDropQuadrant($event, q.key)"
       >
         <header class="mb-2.5 flex items-center justify-between gap-1.5">
@@ -285,22 +279,10 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
             v-for="todo in grouped[q.key]"
             :key="todo.id"
             draggable="true"
-            class="group relative flex min-w-0 items-start gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-2 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
-            :class="[
-              dragOverCard?.id === todo.id && dragOverCard.pos === 'before'
-                ? 'border-t-2 border-t-[var(--accent)]'
-                : '',
-              dragOverCard?.id === todo.id && dragOverCard.pos === 'after'
-                ? 'border-b-2 border-b-[var(--accent)]'
-                : '',
-            ]"
+            class="group relative flex min-w-0 cursor-grab items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)] active:cursor-grabbing"
             @dragstart="onDragStart($event, todo)"
             @dragend="onDragEnd"
-            @dragover.prevent.stop="onCardDragOver($event, todo, q.key)"
-            @drop.prevent.stop="onCardDrop($event, todo, q.key)"
           >
-            <GripVertical class="mt-0.5 h-3.5 w-3 shrink-0 cursor-grab text-[var(--ink-faint)] opacity-0 transition group-hover:opacity-70" />
-
             <button
               type="button"
               class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition"

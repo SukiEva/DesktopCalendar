@@ -24,7 +24,8 @@
         "resizable": true,
         "minimizable": false,
         "skipTaskbar": true,
-        "shadow": false
+        "shadow": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

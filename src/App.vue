@@ -35,7 +35,6 @@ import {
   onOpenSettings,
   onTodosChanged,
   onWindowModeChanged,
-  reorderTodos,
   saveWindowLayout,
   setWindowLocked,
   setWindowMode,
@@ -280,21 +279,6 @@ async function handleMoveQuadrant(id: string, q: Quadrant) {
   await refreshTodos();
 }
 
-async function handleReorderInQuadrant(draggedId: string, q: Quadrant, orderedIds: string[]) {
-  const existing = todos.value.find((item) => item.id === draggedId);
-  const flags = quadrantFlags(q);
-  if (existing && (existing.important !== flags.important || existing.urgent !== flags.urgent)) {
-    await updateTodo({ id: draggedId, important: flags.important, urgent: flags.urgent });
-  }
-  await reorderTodos(orderedIds);
-  await refreshTodos();
-}
-
-async function handleReorderList(orderedIds: string[]) {
-  await reorderTodos(orderedIds);
-  await refreshTodos();
-}
-
 async function handleReschedule(id: string, schedule: Schedule) {
   await updateTodo({ id, schedule });
   await refreshTodos();
@@ -474,28 +458,26 @@ function toggleRightCollapse() {
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+          class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
           :title="t('app.settingsTitle')"
           @click="sourcesOpen = true"
         >
-          <Settings class="h-3.5 w-3.5 text-[var(--accent)]" />
-          <span>{{ t('app.settings') }}</span>
+          <Settings class="h-3.5 w-3.5" />
         </button>
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+          class="rounded-lg p-1.5 transition"
           :class="
             windowMode === 'floating'
-              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-              : 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink-secondary)] hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+              : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]'
           "
           :title="windowMode === 'desktop' ? t('app.modeDesktopTitle') : t('app.modeFloatingTitle')"
           @click="handleToggleWindowMode"
         >
           <Pin v-if="windowMode === 'desktop'" class="h-3.5 w-3.5" />
           <PinOff v-else class="h-3.5 w-3.5" />
-          <span>{{ windowMode === 'desktop' ? t('app.modeDesktop') : t('app.modeFloating') }}</span>
         </button>
 
         <button
@@ -591,54 +573,54 @@ function toggleRightCollapse() {
             class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-[11px]"
           >
             <div class="flex flex-wrap items-center gap-1.5">
-              <div class="flex rounded-lg bg-[var(--recessed)] p-0.5">
+              <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="kindFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="kindFilter = 'all'"
                 >
                   {{ t('filter.kindAll') }}
                 </button>
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="kindFilter === 'task' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'task' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="kindFilter = 'task'"
                 >
                   {{ t('filter.kindTask') }}
                 </button>
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="kindFilter === 'meeting' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="kindFilter === 'meeting' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="kindFilter = 'meeting'"
                 >
                   {{ t('filter.kindMeeting') }}
                 </button>
               </div>
 
-              <div class="flex rounded-lg bg-[var(--recessed)] p-0.5">
+              <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="sourceFilter === 'default' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'default' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="sourceFilter = 'default'"
                 >
                   {{ t('filter.sourceDefault') }}
                 </button>
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="sourceFilter === 'local' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'local' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="sourceFilter = 'local'"
                 >
                   {{ t('filter.sourceLocal') }}
                 </button>
                 <button
                   type="button"
-                  class="rounded-md px-2 py-0.5 font-medium transition"
-                  :class="sourceFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
+                  class="rounded-lg px-2 py-0.5 font-medium transition"
+                  :class="sourceFilter === 'all' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'"
                   @click="sourceFilter = 'all'"
                 >
                   {{ t('filter.sourceAll') }}
@@ -665,7 +647,6 @@ function toggleRightCollapse() {
             @open-create="openCreateModal"
             @toggle-complete="handleToggleComplete"
             @move-quadrant="handleMoveQuadrant"
-            @reorder-in-quadrant="handleReorderInQuadrant"
             @edit="openEditModal"
             @delete="handleDelete"
           />
@@ -675,7 +656,6 @@ function toggleRightCollapse() {
             :searching="Boolean(searchQuery.trim())"
             @open-create="openCreateModal"
             @toggle-complete="handleToggleComplete"
-            @reorder="handleReorderList"
             @edit="openEditModal"
             @delete="handleDelete"
           />
