@@ -1,0 +1,383 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import {
+  formatLocalDate,
+  type AppSettings,
+  type CreateTodoInput,
+  type SourceType,
+  type SourceView,
+  type Todo,
+  type UpdateTodoInput,
+  type WindowMode,
+} from '@/types/domain';
+
+export interface CreateSourceInput {
+  name: string;
+  source_type: SourceType;
+  enabled?: boolean;
+  config_json: Record<string, unknown>;
+}
+
+export interface UpdateSourceInput {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  config_json?: Record<string, unknown>;
+}
+
+export interface SyncReport {
+  source_id: string;
+  created: number;
+  updated: number;
+  deleted: number;
+  synced_at: number;
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+// Browser-only in-memory fallback for `pnpm dev` UI preview without Rust runtime
+let previewTodos: Todo[] = createSeedPreviewTodos();
+let previewSources: SourceView[] = [
+  {
+    id: 'src_preview_outlook',
+    name: 'Outlook 日历（示例 ICS）',
+    source_type: 'ics',
+    enabled: true,
+    config_json: {
+      url: 'https://outlook.office365.com/owa/calendar/example/calendar.ics',
+      poll_interval_minutes: 15,
+      window_past_days: 7,
+      window_future_days: 30,
+      default_important: false,
+      default_urgent: false,
+    },
+    last_sync_at: Math.floor(Date.now() / 1000) - 300,
+    last_sync_status: 'ok',
+    last_sync_error: null,
+  },
+];
+let previewSettings: AppSettings = {
+  window: {
+    mode: 'desktop',
+    x: null,
+    y: null,
+    width: 1040,
+    height: 680,
+    opacity: 0.92,
+    locked: false,
+    split_ratio: 0.46,
+    left_collapsed: false,
+    right_collapsed: false,
+    left_tab: 'quadrant',
+    calendar_view: 'month',
+  },
+  reminders: {
+    default_meeting_minutes: 10,
+    default_task_minutes: null,
+  },
+  general: {
+    autostart: false,
+    global_shortcut: 'CmdOrCtrl+Shift+D',
+  },
+  local_push: {
+    enabled: false,
+    port: 17890,
+    token: 'preview-token',
+  },
+};
+
+function createSeedPreviewTodos(): Todo[] {
+  const now = Math.floor(Date.now() / 1000);
+  const today = new Date();
+  const todayStr = formatLocalDate(today);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const tomorrowStr = formatLocalDate(tomorrow);
+
+  const meetingStart = new Date(today);
+  meetingStart.setHours(15, 0, 0, 0);
+  const meetingEnd = new Date(today);
+  meetingEnd.setHours(16, 0, 0, 0);
+
+  return [
+    {
+      id: 'preview-1',
+      title: '产品评审会（示例会议）',
+      notes: '同步桌面嵌入窗口与外部来源契约',
+      kind: 'meeting',
+      important: true,
+      urgent: true,
+      schedule: {
+        kind: 'timed',
+        start_at: Math.floor(meetingStart.getTime() / 1000),
+        end_at: Math.floor(meetingEnd.getTime() / 1000),
+      },
+      remind_before_minutes: 10,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      created_at: now - 3600,
+      updated_at: now - 3600,
+    },
+    {
+      id: 'preview-2',
+      title: '提交 Q4 架构文档',
+      notes: '',
+      kind: 'task',
+      important: true,
+      urgent: false,
+      schedule: { kind: 'all_day', start_date: tomorrowStr, end_date: tomorrowStr },
+      remind_before_minutes: null,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      created_at: now - 1800,
+      updated_at: now - 1800,
+    },
+    {
+      id: 'preview-3',
+      title: '回复测试环境权限申请',
+      notes: '',
+      kind: 'task',
+      important: false,
+      urgent: true,
+      schedule: { kind: 'all_day', start_date: todayStr, end_date: todayStr },
+      remind_before_minutes: null,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      created_at: now - 900,
+      updated_at: now - 900,
+    },
+    {
+      id: 'preview-4',
+      title: '整理无排期灵感清单',
+      notes: '拖拽我到右侧日历可以快速排期',
+      kind: 'task',
+      important: false,
+      urgent: false,
+      schedule: { kind: 'none' },
+      remind_before_minutes: null,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      created_at: now - 300,
+      updated_at: now - 300,
+    },
+  ];
+}
+
+export async function listTodos(includeCompleted = true): Promise<Todo[]> {
+  if (isTauriRuntime()) {
+    return invoke<Todo[]>('list_todos', { includeCompleted });
+  }
+  return previewTodos.filter((t) => includeCompleted || t.completed_at === null);
+}
+
+export async function createTodo(input: CreateTodoInput): Promise<Todo> {
+  if (isTauriRuntime()) {
+    return invoke<Todo>('create_todo', { input });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const kind = input.kind ?? 'task';
+  const schedule = input.schedule ?? { kind: 'none' };
+  const todo: Todo = {
+    id: `preview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: input.title.trim(),
+    notes: input.notes ?? '',
+    kind,
+    important: input.important ?? false,
+    urgent: input.urgent ?? false,
+    schedule,
+    remind_before_minutes:
+      schedule.kind === 'timed'
+        ? (input.remind_before_minutes ?? (kind === 'meeting' ? 10 : null))
+        : null,
+    completed_at: null,
+    source_id: null,
+    external_id: null,
+    created_at: now,
+    updated_at: now,
+  };
+  previewTodos = [todo, ...previewTodos];
+  return todo;
+}
+
+export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
+  if (isTauriRuntime()) {
+    return invoke<Todo>('update_todo', { input });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const idx = previewTodos.findIndex((t) => t.id === input.id);
+  if (idx === -1) throw new Error('Todo not found');
+  const current = previewTodos[idx];
+  const nextSchedule = input.schedule ?? current.schedule;
+  const updated: Todo = {
+    ...current,
+    title: input.title !== undefined ? input.title.trim() : current.title,
+    notes: input.notes !== undefined ? input.notes : current.notes,
+    kind: input.kind ?? current.kind,
+    important: input.important ?? current.important,
+    urgent: input.urgent ?? current.urgent,
+    schedule: nextSchedule,
+    remind_before_minutes:
+      nextSchedule.kind === 'timed'
+        ? (input.remind_before_minutes !== undefined
+            ? input.remind_before_minutes
+            : current.remind_before_minutes)
+        : null,
+    updated_at: now,
+  };
+  previewTodos = previewTodos.map((t) => (t.id === updated.id ? updated : t));
+  return updated;
+}
+
+export async function toggleTodoComplete(id: string, completed: boolean): Promise<Todo> {
+  if (isTauriRuntime()) {
+    return invoke<Todo>('toggle_todo_complete', { id, completed });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const idx = previewTodos.findIndex((t) => t.id === id);
+  if (idx === -1) throw new Error('Todo not found');
+  const updated: Todo = {
+    ...previewTodos[idx],
+    completed_at: completed ? now : null,
+    updated_at: now,
+  };
+  previewTodos = previewTodos.map((t) => (t.id === id ? updated : t));
+  return updated;
+}
+
+export async function deleteTodo(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('delete_todo', { id });
+    return;
+  }
+  previewTodos = previewTodos.filter((t) => t.id !== id);
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    return invoke<AppSettings>('get_settings');
+  }
+  return structuredClone(previewSettings);
+}
+
+export async function setWindowMode(mode: WindowMode): Promise<WindowMode> {
+  if (isTauriRuntime()) {
+    return invoke<WindowMode>('set_window_mode', { mode });
+  }
+  previewSettings.window.mode = mode;
+  return mode;
+}
+
+export async function setWindowLocked(locked: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('set_window_locked', { locked });
+    return;
+  }
+  previewSettings.window.locked = locked;
+}
+
+export async function setWindowOpacity(opacity: number): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('set_window_opacity', { opacity });
+    return;
+  }
+  previewSettings.window.opacity = opacity;
+}
+
+export async function updateSettings(settings: AppSettings): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    return invoke<AppSettings>('update_settings', { settings });
+  }
+  previewSettings = structuredClone(settings);
+  return structuredClone(previewSettings);
+}
+
+export async function regeneratePushToken(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('regenerate_push_token');
+  }
+  const token = `preview-${Math.random().toString(36).slice(2, 14)}`;
+  previewSettings.local_push.token = token;
+  return token;
+}
+
+export async function listSources(): Promise<SourceView[]> {
+  if (isTauriRuntime()) {
+    return invoke<SourceView[]>('list_sources');
+  }
+  return structuredClone(previewSources);
+}
+
+export async function createSource(input: CreateSourceInput): Promise<SourceView> {
+  if (isTauriRuntime()) {
+    return invoke<SourceView>('create_source', { input });
+  }
+  const src: SourceView = {
+    id: `src_${Date.now().toString(36)}`,
+    name: input.name.trim(),
+    source_type: input.source_type,
+    enabled: input.enabled ?? true,
+    config_json: input.config_json,
+    last_sync_at: null,
+    last_sync_status: null,
+    last_sync_error: null,
+  };
+  previewSources = [...previewSources, src];
+  return structuredClone(src);
+}
+
+export async function updateSource(input: UpdateSourceInput): Promise<SourceView> {
+  if (isTauriRuntime()) {
+    return invoke<SourceView>('update_source', { input });
+  }
+  const idx = previewSources.findIndex((s) => s.id === input.id);
+  if (idx === -1) throw new Error('Source not found');
+  const next: SourceView = {
+    ...previewSources[idx],
+    name: input.name !== undefined ? input.name.trim() : previewSources[idx].name,
+    enabled: input.enabled !== undefined ? input.enabled : previewSources[idx].enabled,
+    config_json: input.config_json ?? previewSources[idx].config_json,
+  };
+  previewSources = previewSources.map((s) => (s.id === next.id ? next : s));
+  return structuredClone(next);
+}
+
+export async function deleteSource(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('delete_source', { id });
+    return;
+  }
+  previewSources = previewSources.filter((s) => s.id !== id);
+}
+
+export async function triggerSourceSync(id: string): Promise<SyncReport> {
+  if (isTauriRuntime()) {
+    return invoke<SyncReport>('trigger_source_sync', { id });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  previewSources = previewSources.map((s) =>
+    s.id === id ? { ...s, last_sync_at: now, last_sync_status: 'ok', last_sync_error: null } : s,
+  );
+  return { source_id: id, created: 0, updated: 0, deleted: 0, synced_at: now };
+}
+
+export async function onTodosChanged(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen('todos:changed', () => cb());
+}
+
+export async function onWindowModeChanged(cb: (mode: WindowMode) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<{ mode: WindowMode }>('window:mode_changed', (event) => {
+    cb(event.payload.mode);
+  });
+}

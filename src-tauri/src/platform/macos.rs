@@ -1,0 +1,46 @@
+use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+use tauri::WebviewWindow;
+
+use crate::domain::WindowMode;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowLevelForKey(key: i32) -> i32;
+}
+
+/// kCGDesktopIconWindowLevelKey = 18; +1 places the window directly above Finder icons
+/// and below all normal application windows so clicks and Chinese IME work reliably.
+const K_CG_DESKTOP_ICON_WINDOW_LEVEL_KEY: i32 = 18;
+const K_CG_FLOATING_WINDOW_LEVEL_KEY: i32 = 5;
+
+pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(), String> {
+    let ns_ptr = window.ns_window().map_err(|e| e.to_string())?;
+    unsafe {
+        let ns_window: &NSWindow = &*(ns_ptr as *const NSWindow);
+        match mode {
+            WindowMode::Desktop => {
+                let desktop_level = CGWindowLevelForKey(K_CG_DESKTOP_ICON_WINDOW_LEVEL_KEY) + 1;
+                ns_window.setLevel(desktop_level as isize);
+                ns_window.setCollectionBehavior(
+                    NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::Stationary
+                        | NSWindowCollectionBehavior::IgnoresCycle
+                        | NSWindowCollectionBehavior::FullScreenNone,
+                );
+                ns_window.setCanHide(false);
+                ns_window.orderBack(None);
+            }
+            WindowMode::Floating => {
+                let floating_level = CGWindowLevelForKey(K_CG_FLOATING_WINDOW_LEVEL_KEY);
+                ns_window.setLevel(floating_level as isize);
+                ns_window.setCollectionBehavior(
+                    NSWindowCollectionBehavior::MoveToActiveSpace
+                        | NSWindowCollectionBehavior::IgnoresCycle,
+                );
+                ns_window.setCanHide(false);
+                ns_window.makeKeyAndOrderFront(None);
+            }
+        }
+    }
+    Ok(())
+}

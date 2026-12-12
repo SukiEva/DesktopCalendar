@@ -1,0 +1,489 @@
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use chrono::{
+    DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday,
+};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ETAG, IF_NONE_MATCH};
+use serde::Deserialize;
+
+use crate::domain::{Schedule, TodoKind};
+use crate::sync::{ExternalTodo, FetchOutcome, SourceError, SyncContext, SyncPayload, TodoSource};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct IcsConfig {
+    pub url: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default = "default_poll_minutes")]
+    pub poll_interval_minutes: u32,
+    #[serde(default = "default_past_days")]
+    pub window_past_days: i64,
+    #[serde(default = "default_future_days")]
+    pub window_future_days: i64,
+    #[serde(default)]
+    pub default_important: bool,
+    #[serde(default)]
+    pub default_urgent: bool,
+}
+
+fn default_poll_minutes() -> u32 {
+    15
+}
+fn default_past_days() -> i64 {
+    7
+}
+fn default_future_days() -> i64 {
+    30
+}
+
+pub struct IcsSource {
+    pub config: IcsConfig,
+}
+
+#[async_trait]
+impl TodoSource for IcsSource {
+    fn source_type(&self) -> &'static str {
+        "ics"
+    }
+
+    async fn fetch(&self, ctx: &SyncContext) -> Result<FetchOutcome, SourceError> {
+        let mut header_map = HeaderMap::new();
+        for (k, v) in &self.config.headers {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                header_map.insert(name, val);
+            }
+        }
+        if let Some(etag) = &ctx.etag {
+            if let Ok(val) = HeaderValue::from_str(etag) {
+                header_map.insert(IF_NONE_MATCH, val);
+            }
+        }
+
+        let resp = ctx
+            .http_client
+            .get(&self.config.url)
+            .headers(header_map)
+            .send()
+            .await?;
+
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(FetchOutcome {
+                payload: None,
+                next_etag: ctx.etag.clone(),
+            });
+        }
+        if !resp.status().is_success() {
+            return Err(SourceError::Parse(format!(
+                "HTTP {} fetching ICS",
+                resp.status()
+            )));
+        }
+
+        let next_etag = resp
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(ToString::to_string);
+        let body = resp.text().await?;
+
+        let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
+        let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
+        let todos = parse_ics_to_todos(&body, window_start, window_end);
+
+        Ok(FetchOutcome {
+            payload: Some(SyncPayload::FullSnapshot(todos)),
+            next_etag,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum IcsTime {
+    Date(NaiveDate),
+    DateTimeUtc(i64),
+}
+
+#[derive(Debug, Default)]
+struct RawEvent {
+    uid: Option<String>,
+    summary: Option<String>,
+    description: Option<String>,
+    status: Option<String>,
+    dtstart: Option<IcsTime>,
+    dtend: Option<IcsTime>,
+    rrule: Option<String>,
+}
+
+/// Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab).
+fn unfold_lines(input: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in input.replace("\r\n", "\n").split('\n') {
+        if raw_line.starts_with(' ') || raw_line.starts_with('\t') {
+            if let Some(last) = lines.last_mut() {
+                last.push_str(&raw_line[1..]);
+            }
+        } else if !raw_line.is_empty() {
+            lines.push(raw_line.to_string());
+        }
+    }
+    lines
+}
+
+fn unescape_ics_text(s: &str) -> String {
+    s.replace("\\n", "\n")
+        .replace("\\N", "\n")
+        .replace("\\,", ",")
+        .replace("\\;", ";")
+        .replace("\\\\", "\\")
+}
+
+fn parse_ics_time(params: &str, value: &str) -> Option<IcsTime> {
+    let v = value.trim();
+    if params.to_uppercase().contains("VALUE=DATE") && !params.to_uppercase().contains("VALUE=DATE-TIME")
+        || v.len() == 8
+    {
+        return NaiveDate::parse_from_str(v, "%Y%m%d").ok().map(IcsTime::Date);
+    }
+
+    if let Some(stripped) = v.strip_suffix('Z') {
+        let ndt = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S").ok()?;
+        return Some(IcsTime::DateTimeUtc(Utc.from_utc_datetime(&ndt).timestamp()));
+    }
+
+    let ndt = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S").ok()?;
+    // Floating or TZID time: fall back to local system timezone offset
+    let local_dt = Local
+        .from_local_datetime(&ndt)
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc).timestamp())
+        .unwrap_or_else(|| Utc.from_utc_datetime(&ndt).timestamp());
+    Some(IcsTime::DateTimeUtc(local_dt))
+}
+
+fn parse_weekday(token: &str) -> Option<Weekday> {
+    match token.trim() {
+        "MO" => Some(Weekday::Mon),
+        "TU" => Some(Weekday::Tue),
+        "WE" => Some(Weekday::Wed),
+        "TH" => Some(Weekday::Thu),
+        "FR" => Some(Weekday::Fri),
+        "SA" => Some(Weekday::Sat),
+        "SU" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
+fn expand_rrule_timed(
+    start_ts: i64,
+    duration_secs: i64,
+    rrule: &str,
+    window_start: i64,
+    window_end: i64,
+) -> Vec<(i64, i64)> {
+    let mut freq = "";
+    let mut interval: i64 = 1;
+    let mut count: Option<usize> = None;
+    let mut until: Option<i64> = None;
+    let mut byday: Vec<Weekday> = Vec::new();
+
+    for part in rrule.split(';') {
+        if let Some((k, v)) = part.split_once('=') {
+            match k.to_uppercase().as_str() {
+                "FREQ" => freq = v,
+                "INTERVAL" => interval = v.parse().unwrap_or(1).max(1),
+                "COUNT" => count = v.parse().ok(),
+                "UNTIL" => {
+                    if let Some(IcsTime::DateTimeUtc(ts)) = parse_ics_time("", v) {
+                        until = Some(ts);
+                    } else if let Some(IcsTime::Date(d)) = parse_ics_time("VALUE=DATE", v) {
+                        if let Some(ndt) = d.and_hms_opt(23, 59, 59) {
+                            until = Some(Utc.from_utc_datetime(&ndt).timestamp());
+                        }
+                    }
+                }
+                "BYDAY" => {
+                    byday = v.split(',').filter_map(parse_weekday).collect();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let Some(base_dt) = DateTime::from_timestamp(start_ts, 0) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    let max_limit = until.map(|u| u.min(window_end)).unwrap_or(window_end);
+    let mut emitted_total = 0usize;
+
+    match freq.to_uppercase().as_str() {
+        "DAILY" => {
+            let mut cur = start_ts;
+            while cur <= max_limit {
+                if let Some(c) = count {
+                    if emitted_total >= c {
+                        break;
+                    }
+                }
+                emitted_total += 1;
+                if cur + duration_secs >= window_start && cur <= window_end {
+                    results.push((cur, cur + duration_secs));
+                }
+                cur += interval * 86_400;
+            }
+        }
+        "WEEKLY" => {
+            let target_days = if byday.is_empty() {
+                vec![base_dt.weekday()]
+            } else {
+                byday
+            };
+            let mut week_offset = 0i64;
+            let max_weeks = 520;
+            while week_offset < max_weeks {
+                let week_start_dt = base_dt + Duration::weeks(week_offset * interval);
+                let monday_offset = week_start_dt.weekday().num_days_from_monday() as i64;
+                let week_monday = week_start_dt - Duration::days(monday_offset);
+
+                let mut any_before_limit = false;
+                for wd in &target_days {
+                    let cand = week_monday + Duration::days(wd.num_days_from_monday() as i64);
+                    let cand_ts = cand.timestamp();
+                    if cand_ts < start_ts {
+                        continue;
+                    }
+                    if cand_ts > max_limit {
+                        continue;
+                    }
+                    any_before_limit = true;
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            return results;
+                        }
+                    }
+                    emitted_total += 1;
+                    if cand_ts + duration_secs >= window_start && cand_ts <= window_end {
+                        results.push((cand_ts, cand_ts + duration_secs));
+                    }
+                }
+                if !any_before_limit && week_monday.timestamp() > max_limit {
+                    break;
+                }
+                week_offset += 1;
+            }
+        }
+        "MONTHLY" => {
+            let mut step = 0i64;
+            while step < 240 {
+                let total_months = (base_dt.year() * 12 + (base_dt.month0() as i32)) + (step * interval) as i32;
+                let year = total_months.div_euclid(12);
+                let month = (total_months.rem_euclid(12) + 1) as u32;
+                if let Some(date) = NaiveDate::from_ymd_opt(year, month, base_dt.day()) {
+                    let cand_ndt = date.and_time(base_dt.time());
+                    let cand_ts = Utc.from_utc_datetime(&cand_ndt).timestamp();
+                    if cand_ts > max_limit {
+                        break;
+                    }
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            break;
+                        }
+                    }
+                    emitted_total += 1;
+                    if cand_ts + duration_secs >= window_start && cand_ts <= window_end {
+                        results.push((cand_ts, cand_ts + duration_secs));
+                    }
+                }
+                step += 1;
+            }
+        }
+        _ => {
+            if start_ts + duration_secs >= window_start && start_ts <= window_end {
+                results.push((start_ts, start_ts + duration_secs));
+            }
+        }
+    }
+
+    results
+}
+
+pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) -> Vec<ExternalTodo> {
+    let mut events = Vec::new();
+    let mut current: Option<RawEvent> = None;
+
+    for line in unfold_lines(ics_text) {
+        if line == "BEGIN:VEVENT" {
+            current = Some(RawEvent::default());
+            continue;
+        }
+        if line == "END:VEVENT" {
+            if let Some(ev) = current.take() {
+                events.push(ev);
+            }
+            continue;
+        }
+        let Some(ev) = current.as_mut() else {
+            continue;
+        };
+        let Some((lhs, val)) = line.split_once(':') else {
+            continue;
+        };
+        let (prop, params) = lhs.split_once(';').unwrap_or((lhs, ""));
+        match prop.to_uppercase().as_str() {
+            "UID" => ev.uid = Some(val.trim().to_string()),
+            "SUMMARY" => ev.summary = Some(unescape_ics_text(val.trim())),
+            "DESCRIPTION" => ev.description = Some(unescape_ics_text(val.trim())),
+            "STATUS" => ev.status = Some(val.trim().to_uppercase()),
+            "DTSTART" => ev.dtstart = parse_ics_time(params, val),
+            "DTEND" => ev.dtend = parse_ics_time(params, val),
+            "RRULE" => ev.rrule = Some(val.trim().to_string()),
+            _ => {}
+        }
+    }
+
+    let mut todos = Vec::new();
+    let win_start_date = DateTime::from_timestamp(window_start, 0)
+        .map(|d| d.date_naive())
+        .unwrap_or_else(|| Utc::now().date_naive());
+    let win_end_date = DateTime::from_timestamp(window_end, 0)
+        .map(|d| d.date_naive())
+        .unwrap_or_else(|| Utc::now().date_naive());
+
+    for ev in events {
+        if ev.status.as_deref() == Some("CANCELLED") {
+            continue;
+        }
+        let Some(uid) = ev.uid.filter(|u| !u.is_empty()) else {
+            continue;
+        };
+        let Some(title) = ev.summary.filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let notes = ev.description.unwrap_or_default();
+
+        match ev.dtstart {
+            Some(IcsTime::Date(start_d)) => {
+                // RFC 5545 DTEND for VALUE=DATE is exclusive -> subtract 1 day for inclusive end_date
+                let end_d = match ev.dtend {
+                    Some(IcsTime::Date(e)) if e > start_d => e - Duration::days(1),
+                    _ => start_d,
+                };
+                if end_d >= win_start_date && start_d <= win_end_date {
+                    todos.push(ExternalTodo {
+                        external_id: uid,
+                        title,
+                        notes,
+                        kind: TodoKind::Task,
+                        schedule: Schedule::AllDay {
+                            start_date: start_d.format("%Y-%m-%d").to_string(),
+                            end_date: end_d.format("%Y-%m-%d").to_string(),
+                        },
+                        important: None,
+                        urgent: None,
+                    });
+                }
+            }
+            Some(IcsTime::DateTimeUtc(start_ts)) => {
+                let end_ts = match ev.dtend {
+                    Some(IcsTime::DateTimeUtc(e)) if e > start_ts => e,
+                    _ => start_ts + 1800, // default 30 minutes
+                };
+                let duration = end_ts - start_ts;
+
+                if let Some(rrule) = ev.rrule {
+                    for (occ_start, occ_end) in
+                        expand_rrule_timed(start_ts, duration, &rrule, window_start, window_end)
+                    {
+                        let occ_iso = DateTime::from_timestamp(occ_start, 0)
+                            .map(|d| d.to_rfc3339())
+                            .unwrap_or_else(|| occ_start.to_string());
+                        todos.push(ExternalTodo {
+                            external_id: format!("{uid}#{occ_iso}"),
+                            title: title.clone(),
+                            notes: notes.clone(),
+                            kind: TodoKind::Meeting,
+                            schedule: Schedule::Timed {
+                                start_at: occ_start,
+                                end_at: Some(occ_end),
+                            },
+                            important: None,
+                            urgent: None,
+                        });
+                    }
+                } else if end_ts >= window_start && start_ts <= window_end {
+                    todos.push(ExternalTodo {
+                        external_id: uid,
+                        title,
+                        notes,
+                        kind: TodoKind::Meeting,
+                        schedule: Schedule::Timed {
+                            start_at: start_ts,
+                            end_at: Some(end_ts),
+                        },
+                        important: None,
+                        urgent: None,
+                    });
+                }
+            }
+            None => {}
+        }
+    }
+
+    todos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_outlook_ics_timed_all_day_cancelled_and_weekly_rrule() {
+        let sample = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:standup-1\r\n\
+SUMMARY:Weekly Standup\r\n\
+DTSTART:20261207T020000Z\r\n\
+DTEND:20261207T023000Z\r\n\
+RRULE:FREQ=WEEKLY;COUNT=3\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:allday-1\r\n\
+SUMMARY:Company Offsite\r\n\
+DTSTART;VALUE=DATE:20261215\r\n\
+DTEND;VALUE=DATE:20261217\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:cancelled-1\r\n\
+SUMMARY:Cancelled Sync\r\n\
+STATUS:CANCELLED\r\n\
+DTSTART:20261212T080000Z\r\n\
+DTEND:20261212T090000Z\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let win_start = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap().timestamp();
+        let win_end = Utc.with_ymd_and_hms(2026, 12, 31, 0, 0, 0).unwrap().timestamp();
+        let items = parse_ics_to_todos(sample, win_start, win_end);
+
+        // 3 weekly standups + 1 all-day event; cancelled event skipped
+        assert_eq!(items.len(), 4);
+        assert_eq!(
+            items.iter().filter(|i| i.kind == TodoKind::Meeting).count(),
+            3
+        );
+        let allday = items.iter().find(|i| i.external_id == "allday-1").unwrap();
+        assert_eq!(
+            allday.schedule,
+            Schedule::AllDay {
+                start_date: "2026-12-15".into(),
+                end_date: "2026-12-16".into(), // exclusive 17 -> inclusive 16
+            }
+        );
+    }
+}

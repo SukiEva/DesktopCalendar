@@ -1,0 +1,218 @@
+pub mod commands;
+pub mod db;
+pub mod domain;
+pub mod platform;
+pub mod server;
+pub mod sync;
+
+use std::time::Duration;
+
+use chrono::Utc;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::db::Database;
+use crate::domain::{SourceType, TodoKind};
+use crate::server::LocalPushServerManager;
+use crate::sync::SyncEngine;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("failed to resolve app data dir");
+            let db = Database::open(&data_dir.join("data.db"))
+                .expect("failed to initialize sqlite database");
+
+            let settings = db.get_settings().unwrap_or_default();
+            let now = Utc::now().timestamp();
+            let _ = db.auto_complete_ended_meetings(now);
+            let _ = db.silence_missed_reminders(now);
+
+            let http_client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .expect("failed to build reqwest client");
+            let push_mgr = LocalPushServerManager::new();
+            push_mgr.reconfigure(app.handle().clone(), &settings.local_push);
+
+            app.manage(db);
+            app.manage(http_client);
+            app.manage(push_mgr);
+
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = platform::apply_window_mode(&window, settings.window.mode);
+                let _ = window.set_resizable(!settings.window.locked);
+            }
+
+            // System tray icon & menu
+            let toggle_item =
+                MenuItem::with_id(app, "toggle_mode", "切换浮起 / 嵌入桌面", true, None::<&str>)?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "退出 DesktopCalendar", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let tray_menu = Menu::with_items(app, &[&toggle_item, &sep, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("DesktopCalendar")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "toggle_mode" => {
+                        let _ = commands::toggle_window_mode_internal(app);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let _ = commands::toggle_window_mode_internal(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app);
+
+            // Global shortcut to toggle desktop <-> floating mode
+            commands::register_toggle_shortcut(app.handle(), &settings.general.global_shortcut);
+
+            // Background scheduler: one-shot auto-complete for ended meetings every 30s
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(30));
+                loop {
+                    interval.tick().await;
+                    let db = handle.state::<Database>();
+                    if let Ok(changed) = db.auto_complete_ended_meetings(Utc::now().timestamp()) {
+                        if changed > 0 {
+                            let _ = handle.emit(
+                                "todos:changed",
+                                serde_json::json!({ "reason": "auto_complete" }),
+                            );
+                        }
+                    }
+                }
+            });
+
+            // Background scheduler: native OS reminder notifications every 15s (no backfill)
+            let reminder_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(15));
+                loop {
+                    interval.tick().await;
+                    let db = reminder_handle.state::<Database>();
+                    if let Ok(due_list) = db.pop_due_reminders(Utc::now().timestamp()) {
+                        for todo in due_list {
+                            let prefix = match todo.kind {
+                                TodoKind::Meeting => "会议提醒",
+                                TodoKind::Task => "待办提醒",
+                            };
+                            let lead = todo.remind_before_minutes.unwrap_or(0);
+                            let body = if lead == 0 {
+                                format!("{} 现在开始", todo.title)
+                            } else {
+                                format!("{} 将在 {} 分钟后开始", todo.title, lead)
+                            };
+                            let _ = reminder_handle
+                                .notification()
+                                .builder()
+                                .title(prefix)
+                                .body(body)
+                                .show();
+                        }
+                    }
+                }
+            });
+
+            // Background scheduler: poll enabled ICS / HTTP Pull sources every 60s
+            let sync_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    interval.tick().await;
+                    let now = Utc::now().timestamp();
+                    let db = sync_handle.state::<Database>();
+                    let client = sync_handle.state::<reqwest::Client>().inner().clone();
+                    let Ok(sources) = db.list_sources() else {
+                        continue;
+                    };
+                    for src in sources {
+                        if !src.enabled || src.source_type == SourceType::LocalPush {
+                            continue;
+                        }
+                        let poll_mins = src
+                            .config_json
+                            .get("poll_interval_minutes")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(15)
+                            .max(1);
+                        let is_due = match src.last_sync_at {
+                            None => true,
+                            Some(last) => now - last >= poll_mins * 60,
+                        };
+                        if is_due {
+                            if let Ok(report) =
+                                SyncEngine::sync_pull_source(&db, &src.id, client.clone()).await
+                            {
+                                if report.created + report.updated + report.deleted > 0 {
+                                    let _ = sync_handle.emit(
+                                        "todos:changed",
+                                        serde_json::json!({ "reason": "sync" }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_todos,
+            commands::create_todo,
+            commands::update_todo,
+            commands::toggle_todo_complete,
+            commands::delete_todo,
+            commands::get_settings,
+            commands::update_settings,
+            commands::regenerate_push_token,
+            commands::set_window_mode,
+            commands::toggle_window_mode,
+            commands::set_window_locked,
+            commands::set_window_opacity,
+            commands::list_sources,
+            commands::create_source,
+            commands::update_source,
+            commands::delete_source,
+            commands::trigger_source_sync,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running DesktopCalendar");
+}

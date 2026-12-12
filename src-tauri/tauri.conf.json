@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DesktopCalendar",
+  "version": "0.1.0",
+  "identifier": "com.desktopcalendar.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "DesktopCalendar",
+        "width": 1040,
+        "height": 680,
+        "minWidth": 420,
+        "minHeight": 420,
+        "decorations": false,
+        "transparent": true,
+        "resizable": true,
+        "minimizable": false,
+        "skipTaskbar": true,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}

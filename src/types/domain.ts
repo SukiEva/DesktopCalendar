@@ -1,0 +1,141 @@
+export type TodoKind = 'task' | 'meeting';
+export type Quadrant = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+export type RemindMinutes = 0 | 5 | 10 | 15 | 30 | 60;
+export type WindowMode = 'desktop' | 'floating';
+export type SourceType = 'ics' | 'http_pull' | 'local_push';
+
+export type Schedule =
+  | { kind: 'none' }
+  | { kind: 'all_day'; start_date: string; end_date: string }
+  | { kind: 'timed'; start_at: number; end_at: number | null };
+
+export interface Todo {
+  id: string;
+  title: string;
+  notes: string;
+  kind: TodoKind;
+  important: boolean;
+  urgent: boolean;
+  schedule: Schedule;
+  remind_before_minutes: RemindMinutes | null;
+  completed_at: number | null;
+  source_id: string | null;
+  external_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CreateTodoInput {
+  title: string;
+  notes?: string;
+  kind?: TodoKind;
+  important?: boolean;
+  urgent?: boolean;
+  schedule?: Schedule;
+  remind_before_minutes?: RemindMinutes | null;
+}
+
+export interface UpdateTodoInput {
+  id: string;
+  title?: string;
+  notes?: string;
+  kind?: TodoKind;
+  important?: boolean;
+  urgent?: boolean;
+  schedule?: Schedule;
+  remind_before_minutes?: RemindMinutes | null;
+}
+
+export interface SourceView {
+  id: string;
+  name: string;
+  source_type: SourceType;
+  enabled: boolean;
+  config_json: Record<string, unknown>;
+  last_sync_at: number | null;
+  last_sync_status: 'ok' | 'error' | null;
+  last_sync_error: string | null;
+}
+
+export interface WindowSettings {
+  mode: WindowMode;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+  opacity: number;
+  locked: boolean;
+  split_ratio: number;
+  left_collapsed: boolean;
+  right_collapsed: boolean;
+  left_tab: 'quadrant' | 'list';
+  calendar_view: 'month' | 'week';
+}
+
+export interface ReminderSettings {
+  default_meeting_minutes: RemindMinutes | null;
+  default_task_minutes: RemindMinutes | null;
+}
+
+export interface GeneralSettings {
+  autostart: boolean;
+  global_shortcut: string;
+}
+
+export interface LocalPushSettings {
+  enabled: boolean;
+  port: number;
+  token: string;
+}
+
+export interface AppSettings {
+  window: WindowSettings;
+  reminders: ReminderSettings;
+  general: GeneralSettings;
+  local_push: LocalPushSettings;
+}
+
+export function deriveQuadrant(todo: Pick<Todo, 'important' | 'urgent'>): Quadrant {
+  if (todo.important && todo.urgent) return 'Q1';
+  if (todo.important && !todo.urgent) return 'Q2';
+  if (!todo.important && todo.urgent) return 'Q3';
+  return 'Q4';
+}
+
+export function quadrantRank(q: Quadrant): number {
+  switch (q) {
+    case 'Q1':
+      return 1;
+    case 'Q2':
+      return 2;
+    case 'Q3':
+      return 3;
+    case 'Q4':
+      return 4;
+  }
+}
+
+export function quadrantFlags(q: Quadrant): { important: boolean; urgent: boolean } {
+  switch (q) {
+    case 'Q1':
+      return { important: true, urgent: true };
+    case 'Q2':
+      return { important: true, urgent: false };
+    case 'Q3':
+      return { important: false, urgent: true };
+    case 'Q4':
+      return { important: false, urgent: false };
+  }
+}
+
+export function formatLocalDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatTimeHm(unixSec: number): string {
+  const d = new Date(unixSec * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

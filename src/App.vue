@@ -1,0 +1,331 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue';
+import {
+  Calendar,
+  LayoutGrid,
+  ListTodo,
+  Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Pin,
+  PinOff,
+  Unlock,
+  Webhook,
+} from 'lucide-vue-next';
+import QuadrantView from '@/components/QuadrantView.vue';
+import ListView from '@/components/ListView.vue';
+import CalendarView from '@/components/CalendarView.vue';
+import TodoEditorModal from '@/components/TodoEditorModal.vue';
+import SourcesModal from '@/components/SourcesModal.vue';
+import {
+  createTodo,
+  deleteTodo,
+  getSettings,
+  listTodos,
+  onTodosChanged,
+  onWindowModeChanged,
+  setWindowLocked,
+  setWindowMode,
+  setWindowOpacity,
+  toggleTodoComplete,
+  updateTodo,
+} from '@/api/tauri';
+import {
+  quadrantFlags,
+  type CreateTodoInput,
+  type Quadrant,
+  type Schedule,
+  type Todo,
+  type UpdateTodoInput,
+  type WindowMode,
+} from '@/types/domain';
+
+const todos = ref<Todo[]>([]);
+const editingTodo = ref<Todo | null>(null);
+const sourcesOpen = ref(false);
+const leftTab = ref<'quadrant' | 'list'>('quadrant');
+const calendarMode = ref<'month' | 'week'>('month');
+const windowMode = ref<WindowMode>('desktop');
+const locked = ref(false);
+const opacity = ref(0.92);
+const leftCollapsed = ref(false);
+const rightCollapsed = ref(false);
+const splitRatio = ref(0.46);
+
+let unlistenTodos: (() => void) | null = null;
+let unlistenWindowMode: (() => void) | null = null;
+
+async function refreshTodos() {
+  todos.value = await listTodos(true);
+}
+
+onMounted(async () => {
+  const settings = await getSettings();
+  windowMode.value = settings.window.mode;
+  locked.value = settings.window.locked;
+  opacity.value = settings.window.opacity;
+  splitRatio.value = settings.window.split_ratio;
+  leftCollapsed.value = settings.window.left_collapsed;
+  rightCollapsed.value = settings.window.right_collapsed;
+  leftTab.value = settings.window.left_tab;
+  calendarMode.value = settings.window.calendar_view;
+
+  await refreshTodos();
+  unlistenTodos = await onTodosChanged(refreshTodos);
+  unlistenWindowMode = await onWindowModeChanged((mode) => {
+    windowMode.value = mode;
+  });
+});
+
+onUnmounted(() => {
+  unlistenTodos?.();
+  unlistenWindowMode?.();
+});
+
+async function handleCreate(input: CreateTodoInput) {
+  await createTodo(input);
+  await refreshTodos();
+}
+
+async function handleToggleComplete(id: string, completed: boolean) {
+  await toggleTodoComplete(id, completed);
+  await refreshTodos();
+}
+
+async function handleMoveQuadrant(id: string, q: Quadrant) {
+  const flags = quadrantFlags(q);
+  await updateTodo({ id, important: flags.important, urgent: flags.urgent });
+  await refreshTodos();
+}
+
+async function handleReschedule(id: string, schedule: Schedule) {
+  await updateTodo({ id, schedule });
+  await refreshTodos();
+}
+
+async function handleDelete(id: string) {
+  await deleteTodo(id);
+  if (editingTodo.value?.id === id) {
+    editingTodo.value = null;
+  }
+  await refreshTodos();
+}
+
+async function handleSaveTodo(input: UpdateTodoInput) {
+  await updateTodo(input);
+  editingTodo.value = null;
+  await refreshTodos();
+}
+
+async function handleToggleWindowMode() {
+  const next: WindowMode = windowMode.value === 'desktop' ? 'floating' : 'desktop';
+  windowMode.value = await setWindowMode(next);
+}
+
+async function handleToggleLocked() {
+  locked.value = !locked.value;
+  await setWindowLocked(locked.value);
+}
+
+async function handleOpacityChange(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value);
+  opacity.value = val;
+  await setWindowOpacity(val);
+}
+
+function startResize(e: MouseEvent) {
+  const container = (e.currentTarget as HTMLElement).parentElement;
+  if (!container) return;
+  const rect = container.getBoundingClientRect();
+
+  const onMove = (moveEvt: MouseEvent) => {
+    const ratio = (moveEvt.clientX - rect.left) / rect.width;
+    splitRatio.value = Math.min(0.72, Math.max(0.28, ratio));
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+</script>
+
+<template>
+  <div
+    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/15 shadow-2xl backdrop-blur-xl transition-colors"
+    :style="{ backgroundColor: `rgba(15, 23, 42, ${opacity})` }"
+  >
+    <!-- Top Window Bar -->
+    <header
+      class="flex h-10 shrink-0 items-center justify-between border-b border-white/10 px-3"
+      :data-tauri-drag-region="locked ? undefined : true"
+    >
+      <div class="flex items-center gap-2">
+        <Calendar class="h-4 w-4 text-sky-400" />
+        <span class="text-xs font-semibold tracking-wide text-slate-100">DesktopCalendar</span>
+
+        <div class="ml-2 flex rounded-lg bg-slate-950/60 p-0.5 text-[11px]">
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+            :class="
+              leftTab === 'quadrant'
+                ? 'bg-sky-500/30 text-sky-100'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            @click="leftTab = 'quadrant'; leftCollapsed = false"
+          >
+            <LayoutGrid class="h-3 w-3" />
+            <span>四象限</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+            :class="
+              leftTab === 'list'
+                ? 'bg-sky-500/30 text-sky-100'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            @click="leftTab = 'list'; leftCollapsed = false"
+          >
+            <ListTodo class="h-3 w-3" />
+            <span>列表</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 text-xs text-slate-300">
+        <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="背景透明度">
+          <span>透明</span>
+          <input
+            type="range"
+            min="0.35"
+            max="1"
+            step="0.02"
+            :value="opacity"
+            class="h-1 w-16 accent-sky-400"
+            @input="handleOpacityChange"
+          />
+        </label>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10 hover:text-slate-100"
+          title="外部来源与接口设置"
+          @click="sourcesOpen = true"
+        >
+          <Webhook class="h-3.5 w-3.5 text-sky-400" />
+          <span>来源</span>
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition"
+          :class="
+            windowMode === 'floating'
+              ? 'bg-amber-500/25 text-amber-200'
+              : 'bg-white/5 text-slate-300 hover:bg-white/10'
+          "
+          :title="windowMode === 'desktop' ? '当前已嵌入桌面，点击浮起置顶' : '当前浮起置顶，点击钉回桌面'"
+          @click="handleToggleWindowMode"
+        >
+          <Pin v-if="windowMode === 'desktop'" class="h-3.5 w-3.5" />
+          <PinOff v-else class="h-3.5 w-3.5" />
+          <span>{{ windowMode === 'desktop' ? '嵌入桌面' : '浮起置顶' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="rounded-lg p-1.5 transition"
+          :class="locked ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:bg-white/10 hover:text-slate-100'"
+          :title="locked ? '已锁定位置，点击解锁' : '锁定窗口位置'"
+          @click="handleToggleLocked"
+        >
+          <Lock v-if="locked" class="h-3.5 w-3.5" />
+          <Unlock v-else class="h-3.5 w-3.5" />
+        </button>
+
+        <div class="flex items-center gap-0.5 border-l border-white/10 pl-1.5">
+          <button
+            type="button"
+            class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+            :title="leftCollapsed ? '展开左栏' : '折叠左栏'"
+            @click="leftCollapsed = !leftCollapsed; if (leftCollapsed && rightCollapsed) rightCollapsed = false"
+          >
+            <PanelLeftOpen v-if="leftCollapsed" class="h-3.5 w-3.5" />
+            <PanelLeftClose v-else class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+            :title="rightCollapsed ? '展开日历栏' : '折叠日历栏'"
+            @click="rightCollapsed = !rightCollapsed; if (leftCollapsed && rightCollapsed) leftCollapsed = false"
+          >
+            <PanelRightOpen v-if="rightCollapsed" class="h-3.5 w-3.5" />
+            <PanelRightClose v-else class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Split Pane -->
+    <main class="flex min-h-0 flex-1 overflow-hidden p-3">
+      <div
+        v-if="!leftCollapsed"
+        class="min-h-0 min-w-0 overflow-hidden"
+        :style="{ width: rightCollapsed ? '100%' : `${splitRatio * 100}%` }"
+      >
+        <QuadrantView
+          v-if="leftTab === 'quadrant'"
+          :todos="todos"
+          @create="handleCreate"
+          @toggle-complete="handleToggleComplete"
+          @move-quadrant="handleMoveQuadrant"
+          @edit="editingTodo = $event"
+          @delete="handleDelete"
+        />
+        <ListView
+          v-else
+          :todos="todos"
+          @create="handleCreate"
+          @toggle-complete="handleToggleComplete"
+          @edit="editingTodo = $event"
+          @delete="handleDelete"
+        />
+      </div>
+
+      <div
+        v-if="!leftCollapsed && !rightCollapsed"
+        class="mx-2 w-1 shrink-0 cursor-col-resize rounded-full bg-white/10 transition hover:bg-sky-400/60"
+        title="拖动调节分栏比例"
+        @mousedown.prevent="startResize"
+      />
+
+      <div v-if="!rightCollapsed" class="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <CalendarView
+          v-model:mode="calendarMode"
+          :todos="todos"
+          @create="handleCreate"
+          @reschedule="handleReschedule"
+          @edit="editingTodo = $event"
+        />
+      </div>
+    </main>
+
+    <TodoEditorModal
+      :todo="editingTodo"
+      @close="editingTodo = null"
+      @save="handleSaveTodo"
+      @delete="handleDelete"
+    />
+
+    <SourcesModal
+      :open="sourcesOpen"
+      @close="sourcesOpen = false"
+      @synced="refreshTodos"
+    />
+  </div>
+</template>
