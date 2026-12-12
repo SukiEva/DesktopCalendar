@@ -1,3 +1,5 @@
+pub mod mcp;
+
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -18,10 +20,10 @@ use crate::sync::{SyncEngine, SyncPayload};
 type OnChangeCallback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
-struct PushAppState {
-    db: Arc<Database>,
-    token: String,
-    on_change: Option<OnChangeCallback>,
+pub(crate) struct PushAppState {
+    pub(crate) db: Arc<Database>,
+    pub(crate) token: String,
+    pub(crate) on_change: Option<OnChangeCallback>,
 }
 
 #[derive(Serialize)]
@@ -48,7 +50,7 @@ fn json_error(status: StatusCode, code: &'static str, message: impl Into<String>
         .into_response()
 }
 
-fn check_auth(headers: &HeaderMap, expected_token: &str) -> Result<(), Response> {
+pub(crate) fn check_auth(headers: &HeaderMap, expected_token: &str) -> Result<(), Response> {
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -217,6 +219,12 @@ fn build_router(state: PushAppState) -> Router {
         .route(
             "/api/v1/sources/{source_id}/items/{external_id}",
             delete(delete_item_handler),
+        )
+        .route(
+            "/mcp",
+            post(mcp::mcp_post_handler)
+                .get(mcp::mcp_get_handler)
+                .delete(mcp::mcp_delete_handler),
         )
         .with_state(state)
 }
@@ -387,6 +395,189 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_res.status(), StatusCode::OK);
+        assert!(db.list_todos(true).unwrap().is_empty());
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn mcp_streamable_http_e2e_lifecycle() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let state = PushAppState {
+            db: db.clone(),
+            token: "mcp-secret".into(),
+            on_change: None,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, build_router(state)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let url = format!("http://{addr}/mcp");
+
+        // 1. Unauthorized without Bearer token
+        let unauth = client
+            .post(&url)
+            .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. initialize handshake
+        let init: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "test", "version": "1.0" } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "desktop-calendar");
+
+        // 3. notifications/initialized returns 202 Accepted
+        let notif = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(notif.status(), StatusCode::ACCEPTED);
+
+        // 4. tools/list returns all 8 tools
+        let tools_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tools_res["result"]["tools"].as_array().unwrap().len(), 8);
+
+        // 5. create_todo (timed meeting with link & RFC 3339 timestamps)
+        let create_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_todo",
+                    "arguments": {
+                        "title": "MCP Architecture Sync",
+                        "kind": "meeting",
+                        "important": true,
+                        "urgent": true,
+                        "link": "https://meet.google.com/mcp-demo",
+                        "schedule": {
+                            "kind": "timed",
+                            "start_at": "2026-12-20T10:00:00Z",
+                            "end_at": "2026-12-20T11:00:00Z"
+                        },
+                        "remind_before_minutes": 10
+                    }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(create_res["result"]["isError"], false);
+        let created_text = create_res["result"]["content"][0]["text"].as_str().unwrap();
+        let created_json: serde_json::Value = serde_json::from_str(created_text).unwrap();
+        let todo_id = created_json["todo"]["id"].as_str().unwrap().to_string();
+        assert_eq!(created_json["todo"]["quadrant"], "Q1");
+
+        // 6. Validation error returns isError=true
+        let bad_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_todo",
+                    "arguments": { "title": "Invalid Meeting", "kind": "meeting", "schedule": { "kind": "none" } }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(bad_res["result"]["isError"], true);
+
+        // 7. resources/read calendar://todos/quadrants includes our Q1 todo
+        let read_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "resources/read",
+                "params": { "uri": "calendar://todos/quadrants" }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let quad_text = read_res["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(quad_text.contains("MCP Architecture Sync"));
+
+        // 8. complete_todo then delete_todo
+        let comp_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": { "name": "complete_todo", "arguments": { "id": todo_id, "completed": true } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(comp_res["result"]["isError"], false);
+
+        let del_res: serde_json::Value = client
+            .post(&url)
+            .bearer_auth("mcp-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": { "name": "delete_todo", "arguments": { "id": todo_id } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(del_res["result"]["isError"], false);
         assert!(db.list_todos(true).unwrap().is_empty());
 
         server_task.abort();

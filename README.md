@@ -146,6 +146,55 @@ curl -X DELETE "$DC_URL/sources/$DC_SOURCE/items/script-001" \
   -H "Authorization: Bearer $DC_TOKEN"
 ```
 
+### 4. MCP 接入（Claude Code / Cursor / Codex / Kettu 等）
+
+在应用「设置 → 本地 API / MCP」开启本机服务后，会同时暴露符合 **MCP Streamable HTTP (`2025-03-26`)** 规范的 JSON-RPC 2.0 端点：
+
+- **Endpoint**: `http://127.0.0.1:17890/mcp`
+- **鉴权**: `Authorization: Bearer <your-token>`（在设置页一键复制）
+- **实时联动**: AI 通过 MCP 创建、修改、完成或删除待办后，桌面日历与四象限会实时刷新。
+
+#### 客户端配置示例
+
+```json
+{
+  "mcpServers": {
+    "desktop-calendar": {
+      "url": "http://127.0.0.1:17890/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+#### Claude Code 一键添加
+
+```bash
+claude mcp add --transport http desktop-calendar http://127.0.0.1:17890/mcp \
+  --header "Authorization: Bearer <your-token>"
+```
+
+#### 内置 Tools（8 个）
+
+| Tool | 说明 |
+| --- | --- |
+| `list_todos` | 按完成状态、四象限（Q1–Q4）、类型（task/meeting）、日期范围或关键词查询待办 |
+| `get_today_agenda` | 获取今日日程、逾期未完成项以及 Q1 重要且紧急清单 |
+| `create_todo` | 新建任务或会议（支持 `none` / `all_day` / `timed`、RFC 3339 时间、链接与提醒） |
+| `update_todo` | 按 `id` 局部更新标题、备注、链接、象限、排期或提醒 |
+| `complete_todo` | 勾选完成或恢复未完成 |
+| `delete_todo` | 删除指定待办 |
+| `list_sources` | 查看已配置的外部来源（ICS / HTTP Pull / Local Push）及同步状态 |
+| `push_external_items` | 向 `local_push` 来源增量推送或全量快照同步（遵循字段归属保护） |
+
+#### 内置 Resources（3 个）
+
+- `calendar://todos/today` — 今日日程 + 逾期 + Q1 概览（JSON）
+- `calendar://todos/active` — 全部未完成待办（JSON）
+- `calendar://todos/quadrants` — 按 Q1–Q4 分组的未完成待办（JSON）
+
 ---
 
 ## 设计文档
