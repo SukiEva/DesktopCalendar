@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
+import { currentLocale, t } from '@/i18n';
 import {
+  deriveQuadrant,
   formatLocalDate,
   formatTimeHm,
   type CreateTodoInput,
@@ -10,13 +12,15 @@ import {
   type Todo,
 } from '@/types/domain';
 
+type CalendarMode = 'month' | 'week' | 'day';
+
 const props = defineProps<{
   todos: Todo[];
-  mode: 'month' | 'week';
+  mode: CalendarMode;
 }>();
 
 const emit = defineEmits<{
-  'update:mode': [mode: 'month' | 'week'];
+  'update:mode': [mode: CalendarMode];
   openCreate: [draft: Partial<CreateTodoInput>];
   reschedule: [id: string, schedule: Schedule];
   edit: [todo: Todo];
@@ -25,21 +29,30 @@ const emit = defineEmits<{
 const cursorDate = ref(new Date());
 const dragOverKey = ref<string | null>(null);
 
-// Week timeline state
-const HOUR_HEIGHT = 48; // px per hour
+// Timeline state (shared by Week & Day views)
+const WEEK_HOUR_HEIGHT = 48;
+const DAY_HOUR_HEIGHT = 56;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const timelineRef = ref<HTMLElement | null>(null);
 const nowMinutes = ref(getNowMinutes());
 let nowTimer: number | null = null;
 
-// Drag-select / click-to-create timed slot in Week View
+// Drag-select / click-to-create timed slot in Week & Day views
 const selectingSlot = ref<{
   dateStr: string;
   anchorMin: number;
   currentMin: number;
 } | null>(null);
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+const WEEKDAYS = computed(() => [
+  t('calendar.w0'),
+  t('calendar.w1'),
+  t('calendar.w2'),
+  t('calendar.w3'),
+  t('calendar.w4'),
+  t('calendar.w5'),
+  t('calendar.w6'),
+]);
 const todayStr = formatLocalDate(new Date());
 
 function getNowMinutes(): number {
@@ -60,27 +73,47 @@ onUnmounted(() => {
 watch(
   () => props.mode,
   async (m) => {
-    if (m === 'week') {
+    if (m === 'week' || m === 'day') {
       await nextTick();
       if (timelineRef.value) {
-        timelineRef.value.scrollTop = 8 * HOUR_HEIGHT - 16;
+        const hourHeight = m === 'day' ? DAY_HOUR_HEIGHT : WEEK_HOUR_HEIGHT;
+        timelineRef.value.scrollTop = 8 * hourHeight - 16;
       }
     }
   },
   { immediate: true },
 );
 
+const activeDayStr = computed(() => formatLocalDate(cursorDate.value));
+
 const headerTitle = computed(() => {
-  const y = cursorDate.value.getFullYear();
-  const m = cursorDate.value.getMonth() + 1;
+  const d = cursorDate.value;
+  if (currentLocale.value === 'en-US') {
+    if (props.mode === 'day') {
+      return d.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  if (props.mode === 'day') {
+    const weekday = WEEKDAYS.value[(d.getDay() + 6) % 7];
+    return `${y} 年 ${m} 月 ${d.getDate()} 日 · 周${weekday}`;
+  }
   return `${y} 年 ${m} 月`;
 });
 
-// --- Month View with 6 week rows & multi-day spanning bars ---
+// --- Month View with 6 week rows & continuous multi-day spanning bars ---
 interface MonthCell {
   dateStr: string;
   day: number;
   inMonth: boolean;
+  isWeekend: boolean;
 }
 
 interface SpanBar {
@@ -115,12 +148,12 @@ const monthWeeks = computed(() => {
         dateStr: formatLocalDate(dt),
         day: dt.getDate(),
         inMonth: dt.getMonth() === m,
+        isWeekend: d >= 5,
       });
     }
     const weekStartStr = days[0].dateStr;
     const weekEndStr = days[6].dateStr;
 
-    // Collect multi-day all_day todos intersecting this week
     const multiDayTodos = props.todos
       .filter((t) => {
         if (t.schedule.kind !== 'all_day') return false;
@@ -136,7 +169,6 @@ const monthWeeks = computed(() => {
         return eb.localeCompare(ea);
       });
 
-    // Greedy lane allocation
     const laneOccupied: boolean[][] = [];
     const spans: SpanBar[] = [];
     for (const todo of multiDayTodos) {
@@ -214,7 +246,7 @@ function singleDayTodosOnDate(dateStr: string): Todo[] {
     });
 }
 
-// --- Week View Timeline ---
+// --- Week & Day View Timelines ---
 const weekDays = computed(() => {
   const base = new Date(cursorDate.value);
   const mondayOffset = (base.getDay() + 6) % 7;
@@ -225,7 +257,7 @@ const weekDays = computed(() => {
     d.setDate(monday.getDate() + i);
     return {
       dateStr: formatLocalDate(d),
-      weekday: `周${WEEKDAYS[i]}`,
+      weekday: `${t('calendar.weekPrefix')}${WEEKDAYS.value[i]}`,
       dayNum: `${d.getMonth() + 1}/${d.getDate()}`,
     };
   });
@@ -248,7 +280,7 @@ interface PositionedTimedTodo {
   totalCols: number;
 }
 
-function timedTodosOnDate(dateStr: string): PositionedTimedTodo[] {
+function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedTodo[] {
   const items = props.todos
     .filter(
       (t) =>
@@ -271,7 +303,6 @@ function timedTodosOnDate(dateStr: string): PositionedTimedTodo[] {
     return { todo, startMin, endMin };
   });
 
-  // Simple overlap column assignment
   const positioned: PositionedTimedTodo[] = [];
   const activeCols: Array<{ endMin: number }> = [];
 
@@ -285,14 +316,13 @@ function timedTodosOnDate(dateStr: string): PositionedTimedTodo[] {
     }
     positioned.push({
       todo: b.todo,
-      topPx: (b.startMin / 60) * HOUR_HEIGHT,
-      heightPx: Math.max(22, ((b.endMin - b.startMin) / 60) * HOUR_HEIGHT),
+      topPx: (b.startMin / 60) * hourHeight,
+      heightPx: Math.max(26, ((b.endMin - b.startMin) / 60) * hourHeight),
       colIndex: col,
       totalCols: 1,
     });
   }
 
-  // Compute concurrent max columns per cluster
   for (let i = 0; i < positioned.length; i++) {
     const bi = blocks[i];
     let maxCol = positioned[i].colIndex;
@@ -315,18 +345,26 @@ function formatMinHm(mins: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function startSlotSelect(e: MouseEvent, dateStr: string) {
+function timedRangeLabel(todo: Todo): string {
+  if (todo.schedule.kind !== 'timed') return '';
+  const start = formatTimeHm(todo.schedule.start_at);
+  return todo.schedule.end_at !== null
+    ? `${start} – ${formatTimeHm(todo.schedule.end_at)}`
+    : start;
+}
+
+function startSlotSelect(e: MouseEvent, dateStr: string, hourHeight: number) {
   if ((e.target as HTMLElement).closest('[data-todo-block]')) return;
   const colEl = e.currentTarget as HTMLElement;
   const rect = colEl.getBoundingClientRect();
-  const rawMin = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
+  const rawMin = ((e.clientY - rect.top) / hourHeight) * 60;
   const snapped = Math.max(0, Math.min(23 * 60 + 30, Math.floor(rawMin / 30) * 30));
 
   selectingSlot.value = { dateStr, anchorMin: snapped, currentMin: snapped + 60 };
 
   const onMove = (moveEvt: MouseEvent) => {
     if (!selectingSlot.value) return;
-    const mRaw = ((moveEvt.clientY - rect.top) / HOUR_HEIGHT) * 60;
+    const mRaw = ((moveEvt.clientY - rect.top) / hourHeight) * 60;
     const mSnap = Math.max(0, Math.min(24 * 60, Math.round(mRaw / 30) * 30));
     selectingSlot.value.currentMin = mSnap;
   };
@@ -362,14 +400,22 @@ function stepPeriod(delta: number) {
   const next = new Date(cursorDate.value);
   if (props.mode === 'month') {
     next.setMonth(next.getMonth() + delta);
-  } else {
+  } else if (props.mode === 'week') {
     next.setDate(next.getDate() + delta * 7);
+  } else {
+    next.setDate(next.getDate() + delta);
   }
   cursorDate.value = next;
 }
 
 function goToday() {
   cursorDate.value = new Date();
+}
+
+function jumpToDayView(dateStr: string) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  cursorDate.value = new Date(y, m - 1, d);
+  emit('update:mode', 'day');
 }
 
 function openCreateOnDate(dateStr: string) {
@@ -448,21 +494,21 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
 
 <template>
   <div class="relative flex h-full flex-col gap-2.5">
-    <header class="flex items-center justify-between px-1">
-      <div class="flex items-center gap-2">
-        <h2 class="font-editorial text-base font-semibold tracking-tight text-[var(--ink-strong)]">
+    <header class="flex items-center justify-between gap-2 px-1">
+      <div class="flex min-w-0 items-center gap-2">
+        <h2 class="font-editorial truncate text-base font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ headerTitle }}
         </h2>
         <button
           type="button"
-          class="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]"
+          class="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]"
           @click="goToday"
         >
-          今天
+          {{ t('calendar.today') }}
         </button>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex shrink-0 items-center gap-2">
         <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-[11px]">
           <button
             type="button"
@@ -474,7 +520,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             "
             @click="emit('update:mode', 'month')"
           >
-            月
+            {{ t('calendar.month') }}
           </button>
           <button
             type="button"
@@ -486,7 +532,19 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             "
             @click="emit('update:mode', 'week')"
           >
-            周
+            {{ t('calendar.week') }}
+          </button>
+          <button
+            type="button"
+            class="rounded-lg px-2.5 py-0.5 font-medium transition"
+            :class="
+              mode === 'day'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            "
+            @click="emit('update:mode', 'day')"
+          >
+            {{ t('calendar.day') }}
           </button>
         </div>
 
@@ -509,54 +567,71 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       </div>
     </header>
 
-    <!-- Month View (6 week rows with continuous multi-day spanning bars) -->
-    <div v-if="mode === 'month'" class="flex min-h-0 flex-1 flex-col">
-      <div class="grid grid-cols-7 pb-1.5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
-        <span v-for="w in WEEKDAYS" :key="w">周{{ w }}</span>
+    <!-- Modern Unified Month View (seamless hairline grid, no boxy cells) -->
+    <div
+      v-if="mode === 'month'"
+      class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
+    >
+      <div class="grid shrink-0 grid-cols-7 border-b border-[var(--border)] bg-[var(--surface-muted)] py-1.5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
+        <span
+          v-for="(w, idx) in WEEKDAYS"
+          :key="idx"
+          :class="idx >= 5 ? 'opacity-75' : ''"
+        >
+          {{ t('calendar.weekPrefix') }}{{ w }}
+        </span>
       </div>
 
-      <div class="grid min-h-0 flex-1 grid-rows-6 gap-1.5">
-        <div v-for="week in monthWeeks" :key="week.key" class="relative grid min-h-0 grid-cols-7 gap-1.5">
-          <!-- Day Cells -->
+      <div class="grid min-h-0 flex-1 grid-rows-6">
+        <div
+          v-for="(week, weekIdx) in monthWeeks"
+          :key="week.key"
+          class="relative grid min-h-0 grid-cols-7"
+          :class="weekIdx < 5 ? 'border-b border-[var(--border-grid)]' : ''"
+        >
+          <!-- Seamless Day Columns -->
           <div
             v-for="(cell, colIdx) in week.days"
             :key="cell.dateStr"
-            class="group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border p-1.5 transition"
+            class="group flex min-h-0 min-w-0 flex-col overflow-hidden px-1.5 py-1 transition-colors"
             :class="[
-              cell.inMonth
-                ? 'border-[var(--border)] bg-[var(--surface-soft)]'
-                : 'border-[var(--border-grid)] bg-[var(--surface-muted)] text-[var(--ink-faint)]',
-              cell.dateStr === todayStr ? 'border-[var(--accent-border)] bg-[var(--today-bg)]' : '',
-              dragOverKey === cell.dateStr ? 'ring-2 ring-[var(--accent)]' : '',
+              colIdx < 6 ? 'border-r border-[var(--border-grid)]' : '',
+              !cell.inMonth ? 'bg-[var(--surface-muted)]/60 text-[var(--ink-faint)]' : '',
+              cell.inMonth && cell.isWeekend && cell.dateStr !== todayStr ? 'bg-[var(--surface-muted)]/25' : '',
+              cell.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
+              dragOverKey === cell.dateStr ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
             ]"
             @dragover.prevent="dragOverKey = cell.dateStr"
             @dragleave="dragOverKey = null"
             @drop.prevent="onDropDate($event, cell.dateStr)"
           >
             <div class="mb-0.5 flex shrink-0 items-center justify-between">
-              <span
-                class="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium"
+              <button
+                type="button"
+                class="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium transition hover:bg-[var(--recessed)]"
                 :class="
                   cell.dateStr === todayStr
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] font-semibold text-white hover:bg-[var(--accent-hover)]'
                     : cell.inMonth
                       ? 'text-[var(--ink)]'
                       : 'text-[var(--ink-faint)]'
                 "
+                :title="t('calendar.jumpDay')"
+                @click="jumpToDayView(cell.dateStr)"
               >
                 {{ cell.day }}
-              </span>
+              </button>
               <button
                 type="button"
                 class="opacity-0 rounded-md p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
-                title="在此日新建待办"
+                :title="t('calendar.addOnDay')"
                 @click="openCreateOnDate(cell.dateStr)"
               >
                 <Plus class="h-3 w-3" />
               </button>
             </div>
 
-            <!-- Reserve vertical space only for multi-day bars actually covering this day -->
+            <!-- Reserve vertical space only for multi-day bars covering this column -->
             <div
               v-if="reservedLanesForColumn(week.spans, colIdx) > 0"
               class="shrink-0"
@@ -586,7 +661,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                   v-if="todo.link"
                   type="button"
                   class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                  :title="`打开链接：${todo.link}`"
+                  :title="t('quadrant.openLink', { url: todo.link })"
                   @click.stop="openExternalUrl(todo.link)"
                 >
                   <ExternalLink class="h-2.5 w-2.5" />
@@ -595,10 +670,10 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             </div>
           </div>
 
-          <!-- Multi-day Spanning Bars Overlay -->
+          <!-- Seamless Multi-day Spanning Bars Overlay -->
           <div
             v-if="week.spans.length > 0"
-            class="pointer-events-none absolute inset-x-0 top-[26px] z-10"
+            class="pointer-events-none absolute inset-x-0 top-[25px] z-10"
           >
             <div
               v-for="bar in week.spans"
@@ -615,8 +690,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               ]"
               :style="{
                 top: `${bar.lane * 20}px`,
-                left: `calc(${(bar.colStart / 7) * 100}% + 4px)`,
-                width: `calc(${(bar.colSpan / 7) * 100}% - 8px)`,
+                left: `calc(${(bar.colStart / 7) * 100}% + ${bar.continuesLeft ? 0 : 3}px)`,
+                width: `calc(${(bar.colSpan / 7) * 100}% - ${(bar.continuesLeft ? 0 : 3) + (bar.continuesRight ? 0 : 3)}px)`,
               }"
               @dragstart="onDragStart($event, bar.todo)"
               @click="emit('edit', bar.todo)"
@@ -626,7 +701,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 v-if="bar.todo.link"
                 type="button"
                 class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                :title="`打开链接：${bar.todo.link}`"
+                :title="t('quadrant.openLink', { url: bar.todo.link })"
                 @click.stop="openExternalUrl(bar.todo.link)"
               >
                 <ExternalLink class="h-2.5 w-2.5" />
@@ -637,12 +712,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       </div>
     </div>
 
-    <!-- Week View (All-day row + 24h vertical timeline with drag-select slot creation) -->
-    <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]">
-      <!-- Day headers + All-day strip -->
-      <div class="grid shrink-0 grid-cols-[46px_repeat(7,minmax(0,1fr))] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+    <!-- Week View -->
+    <div
+      v-else-if="mode === 'week'"
+      class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
+    >
+      <div class="grid shrink-0 grid-cols-[46px_repeat(7,minmax(0,1fr))] border-b border-[var(--border)] bg-[var(--surface-muted)]">
         <div class="flex items-center justify-center border-r border-[var(--border)] text-[10px] font-medium text-[var(--ink-muted)]">
-          全天
+          {{ t('calendar.allDay') }}
         </div>
         <div
           v-for="day in weekDays"
@@ -657,17 +734,20 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           @drop.prevent="onDropDate($event, day.dateStr)"
         >
           <div class="mb-1 flex items-start justify-between gap-0.5">
-            <div
-              class="min-w-0 leading-tight"
+            <button
+              type="button"
+              class="min-w-0 text-left leading-tight transition hover:opacity-80"
               :class="day.dateStr === todayStr ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'"
+              :title="t('calendar.jumpDay')"
+              @click="jumpToDayView(day.dateStr)"
             >
               <div class="text-[10px] font-medium opacity-80">{{ day.weekday }}</div>
               <div class="tabular-nums text-[11px] font-semibold">{{ day.dayNum }}</div>
-            </div>
+            </button>
             <button
               type="button"
               class="shrink-0 rounded-md p-0.5 text-[var(--ink-muted)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
-              title="新建全天待办"
+              :title="t('calendar.addAllDay')"
               @click="openCreateOnDate(day.dateStr)"
             >
               <Plus class="h-3 w-3" />
@@ -694,7 +774,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 v-if="todo.link"
                 type="button"
                 class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                :title="`打开链接：${todo.link}`"
+                :title="t('quadrant.openLink', { url: todo.link })"
                 @click.stop="openExternalUrl(todo.link)"
               >
                 <ExternalLink class="h-2.5 w-2.5" />
@@ -704,70 +784,63 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         </div>
       </div>
 
-      <!-- 24h Scrollable Timeline -->
       <div ref="timelineRef" class="min-h-0 flex-1 overflow-y-auto">
         <div
           class="relative grid grid-cols-[46px_repeat(7,minmax(0,1fr))]"
-          :style="{ height: `${24 * HOUR_HEIGHT}px` }"
+          :style="{ height: `${24 * WEEK_HOUR_HEIGHT}px` }"
         >
-          <!-- Hour Gutter -->
-          <div class="relative border-r border-[var(--border)] bg-[var(--surface-subtle)]">
+          <div class="relative border-r border-[var(--border)] bg-[var(--surface-muted)]/60">
             <div
               v-for="h in HOURS"
               :key="h"
               class="tabular-nums absolute right-1.5 -translate-y-1/2 text-[10px] text-[var(--ink-muted)]"
-              :style="{ top: `${h * HOUR_HEIGHT}px` }"
+              :style="{ top: `${h * WEEK_HOUR_HEIGHT}px` }"
             >
               {{ h === 0 ? '' : `${String(h).padStart(2, '0')}:00` }}
             </div>
           </div>
 
-          <!-- 7 Day Columns -->
           <div
             v-for="day in weekDays"
             :key="day.dateStr"
             class="relative border-r border-[var(--border-grid)] last:border-r-0"
             :class="day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : ''"
-            @mousedown.left="startSlotSelect($event, day.dateStr)"
+            @mousedown.left="startSlotSelect($event, day.dateStr, WEEK_HOUR_HEIGHT)"
           >
-            <!-- Hour drop slots & horizontal grid lines -->
             <div
               v-for="h in HOURS"
               :key="h"
               class="border-b border-[var(--border-grid)] transition-colors"
               :class="dragOverKey === `${day.dateStr}-${h}` ? 'bg-[var(--accent-soft)]' : ''"
-              :style="{ height: `${HOUR_HEIGHT}px` }"
+              :style="{ height: `${WEEK_HOUR_HEIGHT}px` }"
               @dragover.prevent="dragOverKey = `${day.dateStr}-${h}`"
               @dragleave="dragOverKey = null"
               @drop.prevent="onDropTimelineHour($event, day.dateStr, h)"
             />
 
-            <!-- Current Time Terracotta Line -->
             <div
               v-if="day.dateStr === todayStr"
               class="pointer-events-none absolute inset-x-0 z-20 flex items-center"
-              :style="{ top: `${(nowMinutes / 60) * HOUR_HEIGHT}px` }"
+              :style="{ top: `${(nowMinutes / 60) * WEEK_HOUR_HEIGHT}px` }"
             >
               <span class="-ml-1 h-2 w-2 rounded-full bg-[var(--accent)]" />
               <span class="h-[1.5px] flex-1 bg-[var(--accent)]" />
             </div>
 
-            <!-- Drag-select preview highlight -->
             <div
               v-if="selectingSlot && selectingSlot.dateStr === day.dateStr"
               class="tabular-nums pointer-events-none absolute inset-x-1 z-10 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]"
               :style="{
-                top: `${(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin) / 60) * HOUR_HEIGHT}px`,
-                height: `${Math.max(24, (Math.abs(selectingSlot.currentMin - selectingSlot.anchorMin) / 60) * HOUR_HEIGHT)}px`,
+                top: `${(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin) / 60) * WEEK_HOUR_HEIGHT}px`,
+                height: `${Math.max(24, (Math.abs(selectingSlot.currentMin - selectingSlot.anchorMin) / 60) * WEEK_HOUR_HEIGHT)}px`,
               }"
             >
               {{ formatMinHm(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin)) }} –
               {{ formatMinHm(Math.max(selectingSlot.anchorMin, selectingSlot.currentMin)) }}
             </div>
 
-            <!-- Positioned Timed Todos -->
             <div
-              v-for="item in timedTodosOnDate(day.dateStr)"
+              v-for="item in timedTodosOnDate(day.dateStr, WEEK_HOUR_HEIGHT)"
               :key="item.todo.id"
               data-todo-block="true"
               draggable="true"
@@ -798,13 +871,183 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                   v-if="item.todo.link"
                   type="button"
                   class="shrink-0 rounded p-0 opacity-80 hover:opacity-100"
-                  :title="`打开链接：${item.todo.link}`"
+                  :title="t('quadrant.openLink', { url: item.todo.link })"
                   @click.stop="openExternalUrl(item.todo.link)"
                 >
                   <ExternalLink class="h-2.5 w-2.5" />
                 </button>
               </div>
               <div class="truncate font-semibold">{{ item.todo.title }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Day View (All-day strip + spacious 24h timeline with rich event cards) -->
+    <div
+      v-else
+      class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
+    >
+      <!-- All-day Strip -->
+      <div
+        class="flex shrink-0 items-start gap-2.5 border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2"
+        :class="dragOverKey === `allday-${activeDayStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : ''"
+        @dragover.prevent="dragOverKey = `allday-${activeDayStr}`"
+        @dragleave="dragOverKey = null"
+        @drop.prevent="onDropDate($event, activeDayStr)"
+      >
+        <span class="mt-0.5 w-10 shrink-0 text-[10px] font-medium text-[var(--ink-muted)]">{{ t('calendar.allDay') }}</span>
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div
+            v-for="todo in allDayTodosOnDate(activeDayStr)"
+            :key="todo.id"
+            draggable="true"
+            :title="todo.title"
+            class="flex max-w-full cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium transition"
+            :class="
+              todo.completed_at
+                ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
+                : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90'
+            "
+            @dragstart="onDragStart($event, todo)"
+            @click="emit('edit', todo)"
+          >
+            <span class="truncate">{{ todo.title }}</span>
+            <button
+              v-if="todo.link"
+              type="button"
+              class="shrink-0 rounded p-0.5 opacity-80 hover:opacity-100"
+              :title="t('quadrant.openLink', { url: todo.link })"
+              @click.stop="openExternalUrl(todo.link)"
+            >
+              <ExternalLink class="h-3 w-3" />
+            </button>
+          </div>
+          <span
+            v-if="allDayTodosOnDate(activeDayStr).length === 0"
+            class="text-[11px] text-[var(--ink-muted)]"
+          >
+            {{ t('calendar.noAllDay') }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-border)] hover:text-[var(--ink-strong)]"
+          @click="openCreateOnDate(activeDayStr)"
+        >
+          <Plus class="h-3 w-3" />
+          <span>{{ t('calendar.allDay') }}</span>
+        </button>
+      </div>
+
+      <!-- 24h Day Timeline -->
+      <div ref="timelineRef" class="min-h-0 flex-1 overflow-y-auto">
+        <div
+          class="relative grid grid-cols-[54px_minmax(0,1fr)]"
+          :style="{ height: `${24 * DAY_HOUR_HEIGHT}px` }"
+        >
+          <div class="relative border-r border-[var(--border)] bg-[var(--surface-muted)]/60">
+            <div
+              v-for="h in HOURS"
+              :key="h"
+              class="tabular-nums absolute right-2 -translate-y-1/2 text-[10px] text-[var(--ink-muted)]"
+              :style="{ top: `${h * DAY_HOUR_HEIGHT}px` }"
+            >
+              {{ h === 0 ? '' : `${String(h).padStart(2, '0')}:00` }}
+            </div>
+          </div>
+
+          <div
+            class="relative"
+            :class="activeDayStr === todayStr ? 'bg-[var(--today-bg)]/45' : ''"
+            @mousedown.left="startSlotSelect($event, activeDayStr, DAY_HOUR_HEIGHT)"
+          >
+            <div
+              v-for="h in HOURS"
+              :key="h"
+              class="border-b border-[var(--border-grid)] transition-colors"
+              :class="dragOverKey === `${activeDayStr}-${h}` ? 'bg-[var(--accent-soft)]' : ''"
+              :style="{ height: `${DAY_HOUR_HEIGHT}px` }"
+              @dragover.prevent="dragOverKey = `${activeDayStr}-${h}`"
+              @dragleave="dragOverKey = null"
+              @drop.prevent="onDropTimelineHour($event, activeDayStr, h)"
+            />
+
+            <!-- Current Time Indicator -->
+            <div
+              v-if="activeDayStr === todayStr"
+              class="pointer-events-none absolute inset-x-0 z-20 flex items-center"
+              :style="{ top: `${(nowMinutes / 60) * DAY_HOUR_HEIGHT}px` }"
+            >
+              <span class="-ml-1.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
+              <span class="h-[1.5px] flex-1 bg-[var(--accent)]" />
+            </div>
+
+            <!-- Drag-select preview -->
+            <div
+              v-if="selectingSlot && selectingSlot.dateStr === activeDayStr"
+              class="tabular-nums pointer-events-none absolute inset-x-2 z-10 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--accent-ink)]"
+              :style="{
+                top: `${(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin) / 60) * DAY_HOUR_HEIGHT}px`,
+                height: `${Math.max(28, (Math.abs(selectingSlot.currentMin - selectingSlot.anchorMin) / 60) * DAY_HOUR_HEIGHT)}px`,
+              }"
+            >
+              {{ formatMinHm(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin)) }} –
+              {{ formatMinHm(Math.max(selectingSlot.anchorMin, selectingSlot.currentMin)) }}
+            </div>
+
+            <!-- Rich Timed Event Cards -->
+            <div
+              v-for="item in timedTodosOnDate(activeDayStr, DAY_HOUR_HEIGHT)"
+              :key="item.todo.id"
+              data-todo-block="true"
+              draggable="true"
+              :title="`${timedRangeLabel(item.todo)} ${item.todo.title}`"
+              class="absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded-xl border border-l-[3.5px] px-2.5 py-1.5 shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition hover:shadow-md"
+              :class="
+                item.todo.completed_at
+                  ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
+                  : item.todo.kind === 'meeting'
+                    ? 'border-[var(--accent-border)] border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]'
+              "
+              :style="{
+                top: `${item.topPx + 2}px`,
+                height: `${Math.max(30, item.heightPx - 4)}px`,
+                left: `calc(${(item.colIndex / item.totalCols) * 100}% + 6px)`,
+                width: `calc(${(1 / item.totalCols) * 100}% - 12px)`,
+              }"
+              @dragstart="onDragStart($event, item.todo)"
+              @click.stop="emit('edit', item.todo)"
+            >
+              <div class="flex min-w-0 items-center justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <Video v-if="item.todo.kind === 'meeting'" class="h-3 w-3 shrink-0" />
+                  <span class="truncate text-xs font-semibold">{{ item.todo.title }}</span>
+                  <span class="shrink-0 rounded bg-black/5 px-1 py-0.5 text-[9px] font-medium opacity-80">
+                    {{ deriveQuadrant(item.todo) }}
+                  </span>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <span class="tabular-nums text-[10px] opacity-85">{{ timedRangeLabel(item.todo) }}</span>
+                  <button
+                    v-if="item.todo.link"
+                    type="button"
+                    class="rounded p-0.5 opacity-80 transition hover:bg-black/10 hover:opacity-100"
+                    :title="t('quadrant.openLink', { url: item.todo.link })"
+                    @click.stop="openExternalUrl(item.todo.link)"
+                  >
+                    <ExternalLink class="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+              <p
+                v-if="item.todo.notes && item.heightPx >= 46"
+                class="mt-0.5 truncate text-[10px] opacity-80"
+              >
+                {{ item.todo.notes }}
+              </p>
             </div>
           </div>
         </div>
