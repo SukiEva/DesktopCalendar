@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -382,5 +382,257 @@ pub async fn trigger_source_sync(
                 message: msg,
             })
         }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportLocalFileInput {
+    pub name: String,
+    pub format: String,
+    pub content: String,
+    #[serde(default)]
+    pub show_in_todos: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct JsonItemsEnvelope {
+    items: Vec<crate::sync::ExternalTodo>,
+}
+
+fn parse_local_import_items(
+    format: &str,
+    content: &str,
+    now: i64,
+) -> Result<Vec<crate::sync::ExternalTodo>, ApiError> {
+    match format.to_lowercase().as_str() {
+        "ics" => {
+            let window_start = now - 365 * 86_400;
+            let window_end = now + 365 * 86_400;
+            Ok(crate::sync::ics::parse_ics_to_todos(
+                content,
+                window_start,
+                window_end,
+            ))
+        }
+        "json" => {
+            if let Ok(env) = serde_json::from_str::<JsonItemsEnvelope>(content) {
+                return Ok(env.items);
+            }
+            if let Ok(list) = serde_json::from_str::<Vec<crate::sync::ExternalTodo>>(content) {
+                return Ok(list);
+            }
+            Err(ApiError {
+                code: "PARSE_ERROR".into(),
+                message: "invalid JSON format: expected {\"items\": [...]} or [...]".into(),
+            })
+        }
+        _ => Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: "unsupported file format (use .ics or .json)".into(),
+        }),
+    }
+}
+
+#[tauri::command]
+pub fn import_local_file(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    input: ImportLocalFileInput,
+) -> Result<SyncReport, ApiError> {
+    let trimmed_name = input.name.trim();
+    if trimmed_name.is_empty() {
+        return Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: "file name cannot be empty".into(),
+        });
+    }
+
+    let now = Utc::now().timestamp();
+    let items = parse_local_import_items(&input.format, &input.content, now)?;
+    let source_type = if input.format.eq_ignore_ascii_case("json") {
+        crate::domain::SourceType::HttpPull
+    } else {
+        crate::domain::SourceType::Ics
+    };
+
+    let source = db
+        .create_source(CreateSourceInput {
+            name: trimmed_name.to_string(),
+            source_type,
+            enabled: false,
+            config_json: serde_json::json!({
+                "local_import": true,
+                "format": input.format.to_lowercase(),
+                "show_in_todos": input.show_in_todos,
+                "default_important": false,
+                "default_urgent": false,
+            }),
+        })
+        .map_err(ApiError::from)?;
+
+    let report = SyncEngine::apply_payload(
+        &db,
+        &source.id,
+        crate::sync::SyncPayload::UpsertOnly(items),
+        false,
+        false,
+    )
+    .map_err(|e| ApiError {
+        code: "IMPORT_FAILED".into(),
+        message: e.to_string(),
+    })?;
+
+    let _ = db.record_source_sync_status(&source.id, true, None);
+    let _ = app.emit("todos:changed", TodosChangedPayload { reason: "sync" });
+    Ok(report)
+}
+
+const GITHUB_REPO_OWNER: &str = "SukiEva";
+const GITHUB_REPO_NAME: &str = "DesktopCalendar";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubLatestRelease {
+    tag_name: String,
+    html_url: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+    let core = cleaned.split(['-', '+']).next().unwrap_or(cleaned);
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn is_newer_version(current: &str, latest: &str) -> bool {
+    parse_semver_tuple(latest) > parse_semver_tuple(current)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    http_client: State<'_, reqwest::Client>,
+) -> Result<UpdateCheckResult, ApiError> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let releases_page = format!("https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases");
+    let api_url = format!(
+        "https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
+    );
+
+    let resp = http_client
+        .get(&api_url)
+        .header("User-Agent", format!("DesktopCalendar/{current}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| ApiError {
+            code: "UPDATE_CHECK_FAILED".into(),
+            message: e.to_string(),
+        })?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(UpdateCheckResult {
+            current_version: current.clone(),
+            latest_version: current,
+            has_update: false,
+            release_url: releases_page,
+            release_notes: String::new(),
+            published_at: None,
+        });
+    }
+
+    // Fallback to GitHub web redirect when unauthenticated API rate limit is hit (403/429)
+    if resp.status() == reqwest::StatusCode::FORBIDDEN
+        || resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        let web_latest = format!("{releases_page}/latest");
+        let web_resp = http_client
+            .get(&web_latest)
+            .header("User-Agent", format!("DesktopCalendar/{current}"))
+            .send()
+            .await
+            .map_err(|e| ApiError {
+                code: "UPDATE_CHECK_FAILED".into(),
+                message: e.to_string(),
+            })?;
+
+        if web_resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(UpdateCheckResult {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                release_url: releases_page,
+                release_notes: String::new(),
+                published_at: None,
+            });
+        }
+
+        let final_url = web_resp.url().to_string();
+        if let Some(tag) = final_url.rsplit("/releases/tag/").next() {
+            if !tag.is_empty() && final_url.contains("/releases/tag/") {
+                let latest = tag.trim().trim_start_matches(['v', 'V']).to_string();
+                return Ok(UpdateCheckResult {
+                    has_update: is_newer_version(&current, &latest),
+                    current_version: current,
+                    latest_version: latest,
+                    release_url: final_url,
+                    release_notes: String::new(),
+                    published_at: None,
+                });
+            }
+        }
+    }
+
+    if !resp.status().is_success() {
+        return Err(ApiError {
+            code: "UPDATE_CHECK_FAILED".into(),
+            message: format!("GitHub API returned HTTP {}", resp.status().as_u16()),
+        });
+    }
+
+    let release: GithubLatestRelease = resp.json().await.map_err(|e| ApiError {
+        code: "UPDATE_CHECK_FAILED".into(),
+        message: e.to_string(),
+    })?;
+
+    let latest = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
+    let has_update = is_newer_version(&current, &latest);
+
+    Ok(UpdateCheckResult {
+        current_version: current,
+        latest_version: latest,
+        has_update,
+        release_url: release.html_url.unwrap_or(releases_page),
+        release_notes: release.body.unwrap_or_default().trim().to_string(),
+        published_at: release.published_at,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_prerelease() {
+        assert!(is_newer_version("0.1.0", "v0.2.0"));
+        assert!(is_newer_version("0.1.0", "0.1.1"));
+        assert!(is_newer_version("0.9.9", "1.0.0"));
+        assert!(!is_newer_version("0.1.0", "v0.1.0"));
+        assert!(!is_newer_version("0.2.0", "v0.1.9"));
+        assert!(is_newer_version("0.1.0", "v0.2.0-beta.1"));
     }
 }

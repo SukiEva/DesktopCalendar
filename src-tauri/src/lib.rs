@@ -291,6 +291,8 @@ pub fn run() {
             commands::update_source,
             commands::delete_source,
             commands::trigger_source_sync,
+            commands::import_local_file,
+            commands::check_for_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DesktopCalendar");

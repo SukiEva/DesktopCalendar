@@ -35,6 +35,20 @@ export interface SyncReport {
   synced_at: number;
 }
 
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  release_notes: string;
+  published_at: string | null;
+}
+
+export const APP_VERSION = '0.1.0';
+export const GITHUB_REPO_URL = 'https://github.com/SukiEva/DesktopCalendar';
+export const GITHUB_RELEASES_URL = 'https://github.com/SukiEva/DesktopCalendar/releases';
+export const GITHUB_ISSUES_URL = 'https://github.com/SukiEva/DesktopCalendar/issues';
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -418,6 +432,37 @@ export async function triggerSourceSync(id: string): Promise<SyncReport> {
   return { source_id: id, created: 0, updated: 0, deleted: 0, synced_at: now };
 }
 
+export async function importLocalFile(input: {
+  name: string;
+  format: 'ics' | 'json';
+  content: string;
+  show_in_todos?: boolean;
+}): Promise<SyncReport> {
+  if (isTauriRuntime()) {
+    return invoke<SyncReport>('import_local_file', { input });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const id = `src_local_${Date.now()}`;
+  previewSources = [
+    ...previewSources,
+    {
+      id,
+      name: input.name,
+      source_type: input.format === 'json' ? 'http_pull' : 'ics',
+      enabled: false,
+      config_json: {
+        local_import: true,
+        format: input.format,
+        show_in_todos: Boolean(input.show_in_todos),
+      },
+      last_sync_at: now,
+      last_sync_status: 'ok',
+      last_sync_error: null,
+    },
+  ];
+  return { source_id: id, created: 0, updated: 0, deleted: 0, synced_at: now };
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!trimmed) return;
@@ -426,6 +471,58 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   window.open(trimmed, '_blank', 'noopener,noreferrer');
+}
+
+function parseSemverTuple(raw: string): [number, number, number] {
+  const core = raw.trim().replace(/^v/i, '').split(/[-+]/)[0] ?? '';
+  const [a = 0, b = 0, c = 0] = core.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  return [a, b, c];
+}
+
+function isNewerSemver(current: string, latest: string): boolean {
+  const [c1, c2, c3] = parseSemverTuple(current);
+  const [l1, l2, l3] = parseSemverTuple(latest);
+  if (l1 !== c1) return l1 > c1;
+  if (l2 !== c2) return l2 > c2;
+  return l3 > c3;
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateCheckResult>('check_for_updates');
+  }
+  const res = await fetch(
+    'https://api.github.com/repos/SukiEva/DesktopCalendar/releases/latest',
+    { headers: { Accept: 'application/vnd.github+json' } },
+  );
+  if (res.status === 404) {
+    return {
+      current_version: APP_VERSION,
+      latest_version: APP_VERSION,
+      has_update: false,
+      release_url: GITHUB_RELEASES_URL,
+      release_notes: '',
+      published_at: null,
+    };
+  }
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    tag_name?: string;
+    html_url?: string;
+    body?: string;
+    published_at?: string;
+  };
+  const latest = (data.tag_name ?? APP_VERSION).trim().replace(/^v/i, '');
+  return {
+    current_version: APP_VERSION,
+    latest_version: latest,
+    has_update: isNewerSemver(APP_VERSION, latest),
+    release_url: data.html_url ?? GITHUB_RELEASES_URL,
+    release_notes: (data.body ?? '').trim(),
+    published_at: data.published_at ?? null,
+  };
 }
 
 export async function onTodosChanged(cb: () => void): Promise<UnlistenFn> {
