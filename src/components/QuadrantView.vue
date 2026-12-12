@@ -39,33 +39,33 @@ const QUADRANTS: Array<{
     key: 'Q1',
     title: '重要且紧急',
     subtitle: '立即做',
-    cardClass: 'border-[#E6C9BC] bg-[#FDF8F5]/90',
-    dotClass: 'bg-[#D97757]',
-    badgeClass: 'bg-[#D97757]/12 text-[#B85838]',
+    cardClass: 'border-[var(--q1-border)] bg-[var(--q1-bg)]',
+    dotClass: 'bg-[var(--accent)]',
+    badgeClass: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]',
   },
   {
     key: 'Q2',
     title: '重要不紧急',
     subtitle: '计划做',
-    cardClass: 'border-[#CFE0D6] bg-[#F7FAF8]/90',
-    dotClass: 'bg-[#5B8A72]',
-    badgeClass: 'bg-[#5B8A72]/12 text-[#3F6B55]',
+    cardClass: 'border-[var(--q2-border)] bg-[var(--q2-bg)]',
+    dotClass: 'bg-[var(--sage)]',
+    badgeClass: 'bg-[var(--sage-soft)] text-[var(--sage-ink)]',
   },
   {
     key: 'Q3',
     title: '不重要但紧急',
     subtitle: '快速做',
-    cardClass: 'border-[#E8D8BC] bg-[#FDFBF6]/90',
-    dotClass: 'bg-[#C48A3A]',
-    badgeClass: 'bg-[#C48A3A]/14 text-[#996822]',
+    cardClass: 'border-[var(--q3-border)] bg-[var(--q3-bg)]',
+    dotClass: 'bg-[var(--ochre)]',
+    badgeClass: 'bg-[var(--ochre-soft)] text-[var(--ochre-ink)]',
   },
   {
     key: 'Q4',
     title: '不重要不紧急',
     subtitle: '以后再说',
-    cardClass: 'border-[#E5E1D8] bg-[#FAF9F5]/90',
-    dotClass: 'bg-[#948E84]',
-    badgeClass: 'bg-[#948E84]/15 text-[#666159]',
+    cardClass: 'border-[var(--q4-border)] bg-[var(--q4-bg)]',
+    dotClass: 'bg-[var(--ink-muted)]',
+    badgeClass: 'bg-[var(--recessed)] text-[var(--ink-secondary)]',
   },
 ];
 
@@ -144,10 +144,10 @@ function onDrop(e: DragEvent, q: Quadrant) {
 
 <template>
   <div class="flex h-full flex-col gap-2.5">
-    <div class="flex items-center justify-between px-1 text-[11px] text-[#7D786F]">
+    <div class="flex items-center justify-between px-1 text-[11px] text-[var(--ink-muted)]">
       <span>点击象限快速新建 · 拖拽调整象限或排期</span>
-      <label class="flex cursor-pointer items-center gap-1.5 hover:text-[#24221F]">
-        <input v-model="showCompleted" type="checkbox" class="accent-[#D97757]" />
+      <label class="flex cursor-pointer items-center gap-1.5 hover:text-[var(--ink)]">
+        <input v-model="showCompleted" type="checkbox" class="accent-[var(--accent)]" />
         <span>显示已完成</span>
       </label>
     </div>
@@ -159,7 +159,7 @@ function onDrop(e: DragEvent, q: Quadrant) {
         class="flex min-h-0 flex-col rounded-2xl border p-3 transition"
         :class="[
           q.cardClass,
-          dragOverQuadrant === q.key ? 'ring-2 ring-[#D97757]/60' : '',
+          dragOverQuadrant === q.key ? 'ring-2 ring-[var(--accent)]' : '',
         ]"
         @dragover.prevent="dragOverQuadrant = q.key"
         @dragleave="dragOverQuadrant = null"
@@ -168,14 +168,14 @@ function onDrop(e: DragEvent, q: Quadrant) {
         <header class="mb-2.5 flex items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
             <span class="h-2 w-2 shrink-0 rounded-full" :class="q.dotClass" />
-            <h3 class="truncate text-xs font-semibold text-[#24221F]">{{ q.title }}</h3>
+            <h3 class="truncate text-xs font-semibold text-[var(--ink-strong)]">{{ q.title }}</h3>
             <span class="rounded-md px-1.5 py-0.5 text-[10px] font-medium" :class="q.badgeClass">
               {{ q.key }}
             </span>
           </div>
           <button
             type="button"
-            class="rounded-lg p-1 text-[#7D786F] transition hover:bg-black/5 hover:text-[#1F1E1C]"
+            class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
             title="新建待办"
             @click="openQuickInput(q.key)"
           >
@@ -189,7 +189,7 @@ function onDrop(e: DragEvent, q: Quadrant) {
             type="text"
             autofocus
             placeholder="输入标题后回车..."
-            class="w-full rounded-xl border border-[#D97757]/60 bg-white px-2.5 py-1.5 text-xs text-[#24221F] placeholder-[#A29C92] shadow-xs outline-none"
+            class="w-full rounded-xl border border-[var(--accent)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] placeholder-[var(--ink-faint)] shadow-xs outline-none"
             @keydown.enter.prevent="submitQuickCreate(q.key)"
             @keydown.escape="activeInputQuadrant = null"
             @blur="submitQuickCreate(q.key)"
@@ -201,7 +201,7 @@ function onDrop(e: DragEvent, q: Quadrant) {
             v-for="todo in grouped[q.key]"
             :key="todo.id"
             draggable="true"
-            class="group flex items-start gap-2 rounded-xl border border-[#ECE8DF] bg-white/95 px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(36,34,31,0.03)] transition hover:border-[#DED8CB] hover:shadow-[0_2px_6px_rgba(36,34,31,0.06)]"
+            class="group flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
             @dragstart="onDragStart($event, todo)"
           >
             <button
@@ -209,8 +209,8 @@ function onDrop(e: DragEvent, q: Quadrant) {
               class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition"
               :class="
                 todo.completed_at
-                  ? 'border-[#D97757] bg-[#D97757] text-white'
-                  : 'border-[#C9C3B8] hover:border-[#D97757]'
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
               "
               @click="emit('toggleComplete', todo.id, todo.completed_at === null)"
             >
@@ -220,19 +220,19 @@ function onDrop(e: DragEvent, q: Quadrant) {
             <div class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', todo)">
               <div
                 class="flex items-center gap-1 break-words leading-snug"
-                :class="todo.completed_at ? 'text-[#A29C92] line-through' : 'text-[#24221F]'"
+                :class="todo.completed_at ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'"
               >
-                <Video v-if="todo.kind === 'meeting'" class="h-3 w-3 shrink-0 text-[#D97757]" />
+                <Video v-if="todo.kind === 'meeting'" class="h-3 w-3 shrink-0 text-[var(--accent)]" />
                 <span>{{ todo.title }}</span>
               </div>
-              <div v-if="scheduleLabel(todo)" class="tabular-nums mt-0.5 text-[10px] text-[#8C877E]">
+              <div v-if="scheduleLabel(todo)" class="tabular-nums mt-0.5 text-[10px] text-[var(--ink-muted)]">
                 {{ scheduleLabel(todo) }}
               </div>
             </div>
 
             <button
               type="button"
-              class="opacity-0 rounded-md p-0.5 text-[#A29C92] transition hover:text-[#C5503B] group-hover:opacity-100"
+              class="opacity-0 rounded-md p-0.5 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:opacity-100"
               title="删除"
               @click="emit('delete', todo.id)"
             >
@@ -242,7 +242,7 @@ function onDrop(e: DragEvent, q: Quadrant) {
 
           <li
             v-if="grouped[q.key].length === 0 && activeInputQuadrant !== q.key"
-            class="flex h-full min-h-14 cursor-pointer items-center justify-center rounded-xl border border-dashed border-[#DFDBD0] text-[11px] text-[#9A948A] transition hover:border-[#CFC9BC] hover:text-[#57534C]"
+            class="flex h-full min-h-14 cursor-pointer items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] text-[11px] text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
             @click="openQuickInput(q.key)"
           >
             点击添加「{{ q.subtitle }}」

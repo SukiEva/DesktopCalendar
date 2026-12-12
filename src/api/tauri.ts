@@ -6,6 +6,7 @@ import {
   type CreateTodoInput,
   type SourceType,
   type SourceView,
+  type ThemeMode,
   type Todo,
   type UpdateTodoInput,
   type WindowMode,
@@ -72,6 +73,7 @@ let previewSettings: AppSettings = {
     right_collapsed: false,
     left_tab: 'quadrant',
     calendar_view: 'month',
+    theme: 'claude-light',
   },
   reminders: {
     default_meeting_minutes: 10,
@@ -299,6 +301,7 @@ export interface WindowLayoutPatch {
   right_collapsed?: boolean;
   left_tab?: 'quadrant' | 'list';
   calendar_view?: 'month' | 'week';
+  theme?: ThemeMode;
 }
 
 export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> {

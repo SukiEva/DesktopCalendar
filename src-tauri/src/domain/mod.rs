@@ -202,6 +202,12 @@ pub struct WindowSettings {
     pub right_collapsed: bool,
     pub left_tab: String,
     pub calendar_view: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_theme() -> String {
+    "claude-light".to_string()
 }
 
 impl Default for WindowSettings {
@@ -212,13 +218,14 @@ impl Default for WindowSettings {
             y: None,
             width: 1040,
             height: 680,
-            opacity: 0.92,
+            opacity: 0.94,
             locked: false,
             split_ratio: 0.46,
             left_collapsed: false,
             right_collapsed: false,
             left_tab: "quadrant".to_string(),
             calendar_view: "month".to_string(),
+            theme: default_theme(),
         }
     }
 }

@@ -480,12 +480,12 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
   <div class="relative flex h-full flex-col gap-2.5">
     <header class="flex items-center justify-between px-1">
       <div class="flex items-center gap-2">
-        <h2 class="font-editorial text-base font-semibold tracking-tight text-[#1F1E1C]">
+        <h2 class="font-editorial text-base font-semibold tracking-tight text-[var(--ink-strong)]">
           {{ headerTitle }}
         </h2>
         <button
           type="button"
-          class="rounded-lg border border-[#E2DDD2] bg-white/80 px-2 py-0.5 text-[11px] font-medium text-[#57534C] transition hover:bg-white hover:text-[#1F1E1C]"
+          class="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]"
           @click="goToday"
         >
           今天
@@ -493,14 +493,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       </div>
 
       <div class="flex items-center gap-2">
-        <div class="flex rounded-xl bg-[#ECE8DF] p-0.5 text-[11px]">
+        <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-[11px]">
           <button
             type="button"
             class="rounded-lg px-2.5 py-0.5 font-medium transition"
             :class="
               mode === 'month'
-                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
-                : 'text-[#6F6B63] hover:text-[#24221F]'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             @click="emit('update:mode', 'month')"
           >
@@ -511,8 +511,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             class="rounded-lg px-2.5 py-0.5 font-medium transition"
             :class="
               mode === 'week'
-                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
-                : 'text-[#6F6B63] hover:text-[#24221F]'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             @click="emit('update:mode', 'week')"
           >
@@ -523,14 +523,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         <div class="flex items-center gap-0.5">
           <button
             type="button"
-            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
+            class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
             @click="stepPeriod(-1)"
           >
             <ChevronLeft class="h-4 w-4" />
           </button>
           <button
             type="button"
-            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
+            class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
             @click="stepPeriod(1)"
           >
             <ChevronRight class="h-4 w-4" />
@@ -541,7 +541,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
 
     <!-- Month View (6 week rows with continuous multi-day spanning bars) -->
     <div v-if="mode === 'month'" class="flex min-h-0 flex-1 flex-col">
-      <div class="grid grid-cols-7 pb-1.5 text-center text-[11px] font-medium text-[#8C877E]">
+      <div class="grid grid-cols-7 pb-1.5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
         <span v-for="w in WEEKDAYS" :key="w">周{{ w }}</span>
       </div>
 
@@ -554,10 +554,10 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             class="group flex min-h-0 flex-col rounded-xl border p-1.5 transition"
             :class="[
               cell.inMonth
-                ? 'border-[#E7E3D9] bg-white/85'
-                : 'border-[#EFECE5] bg-[#F2EFE8]/60 text-[#A9A398]',
-              cell.dateStr === todayStr ? 'border-[#D97757]/55 bg-[#FDF8F5]' : '',
-              dragOverKey === cell.dateStr ? 'ring-2 ring-[#D97757]/70' : '',
+                ? 'border-[var(--border)] bg-[var(--surface-soft)]'
+                : 'border-[var(--border-grid)] bg-[var(--surface-muted)] text-[var(--ink-faint)]',
+              cell.dateStr === todayStr ? 'border-[var(--accent-border)] bg-[var(--today-bg)]' : '',
+              dragOverKey === cell.dateStr ? 'ring-2 ring-[var(--accent)]' : '',
             ]"
             @dragover.prevent="dragOverKey = cell.dateStr"
             @dragleave="dragOverKey = null"
@@ -568,17 +568,17 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 class="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium"
                 :class="
                   cell.dateStr === todayStr
-                    ? 'bg-[#D97757] text-white'
+                    ? 'bg-[var(--accent)] text-white'
                     : cell.inMonth
-                      ? 'text-[#3B3834]'
-                      : 'text-[#B2ACA1]'
+                      ? 'text-[var(--ink)]'
+                      : 'text-[var(--ink-faint)]'
                 "
               >
                 {{ cell.day }}
               </span>
               <button
                 type="button"
-                class="opacity-0 rounded-md p-0.5 text-[#8C877E] transition hover:bg-black/5 hover:text-[#1F1E1C] group-hover:opacity-100"
+                class="opacity-0 rounded-md p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
                 title="在此日新建待办"
                 @click="openCreateOnDate(cell.dateStr)"
               >
@@ -599,7 +599,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               type="text"
               autofocus
               placeholder="新建..."
-              class="mb-1 w-full rounded-lg border border-[#D97757]/60 bg-white px-1.5 py-0.5 text-[10px] text-[#24221F] outline-none"
+              class="mb-1 w-full rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] outline-none"
               @keydown.enter.prevent="submitCreateOnDate(cell.dateStr)"
               @keydown.escape="creatingDate = null"
               @blur="submitCreateOnDate(cell.dateStr)"
@@ -613,10 +613,10 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 class="flex cursor-pointer items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium transition"
                 :class="
                   todo.completed_at
-                    ? 'bg-[#EFECE5] text-[#A29C92] line-through'
+                    ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                     : todo.kind === 'meeting'
-                      ? 'bg-[#D97757]/14 text-[#A94D30] hover:bg-[#D97757]/22'
-                      : 'bg-[#5B8A72]/14 text-[#355D49] hover:bg-[#5B8A72]/22'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] hover:opacity-90'
+                      : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90'
                 "
                 @dragstart="onDragStart($event, todo)"
                 @click="emit('edit', todo)"
@@ -642,8 +642,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center truncate px-2 text-[10px] font-medium transition"
               :class="[
                 bar.todo.completed_at
-                  ? 'bg-[#E6E2D8] text-[#9A948A] line-through'
-                  : 'bg-[#5B8A72]/18 text-[#2F5542] hover:bg-[#5B8A72]/28',
+                  ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
+                  : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90',
                 bar.continuesLeft ? 'rounded-l-none' : 'rounded-l-md',
                 bar.continuesRight ? 'rounded-r-none' : 'rounded-r-md',
               ]"
@@ -663,19 +663,19 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
     </div>
 
     <!-- Week View (All-day row + 24h vertical timeline with drag-select slot creation) -->
-    <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#E5E1D8] bg-white/85">
+    <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]">
       <!-- Day headers + All-day strip -->
-      <div class="grid shrink-0 grid-cols-[46px_repeat(7,minmax(0,1fr))] border-b border-[#E7E3D9] bg-[#FAF9F5]">
-        <div class="flex items-center justify-center border-r border-[#E7E3D9] text-[10px] font-medium text-[#8C877E]">
+      <div class="grid shrink-0 grid-cols-[46px_repeat(7,minmax(0,1fr))] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+        <div class="flex items-center justify-center border-r border-[var(--border)] text-[10px] font-medium text-[var(--ink-muted)]">
           全天
         </div>
         <div
           v-for="day in weekDays"
           :key="day.dateStr"
-          class="flex min-w-0 flex-col border-r border-[#E7E3D9] p-1.5 last:border-r-0"
+          class="flex min-w-0 flex-col border-r border-[var(--border)] p-1.5 last:border-r-0"
           :class="[
-            day.dateStr === todayStr ? 'bg-[#FDF6F2]' : '',
-            dragOverKey === `allday-${day.dateStr}` ? 'ring-2 ring-inset ring-[#D97757]/60' : '',
+            day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
+            dragOverKey === `allday-${day.dateStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
           ]"
           @dragover.prevent="dragOverKey = `allday-${day.dateStr}`"
           @dragleave="dragOverKey = null"
@@ -684,13 +684,13 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           <div class="mb-1 flex items-center justify-between">
             <span
               class="tabular-nums text-[11px] font-semibold"
-              :class="day.dateStr === todayStr ? 'text-[#D97757]' : 'text-[#4F4B45]'"
+              :class="day.dateStr === todayStr ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'"
             >
               {{ day.weekday }} {{ day.dayNum }}
             </span>
             <button
               type="button"
-              class="rounded-md p-0.5 text-[#8C877E] transition hover:bg-black/5 hover:text-[#1F1E1C]"
+              class="rounded-md p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
               title="新建全天待办"
               @click="openCreateOnDate(day.dateStr)"
             >
@@ -704,7 +704,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             type="text"
             autofocus
             placeholder="全天待办..."
-            class="mb-1 w-full rounded-lg border border-[#D97757]/60 bg-white px-1.5 py-0.5 text-[10px] text-[#24221F] outline-none"
+            class="mb-1 w-full rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] outline-none"
             @keydown.enter.prevent="submitCreateOnDate(day.dateStr)"
             @keydown.escape="creatingDate = null"
             @blur="submitCreateOnDate(day.dateStr)"
@@ -718,8 +718,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               class="cursor-pointer truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium"
               :class="
                 todo.completed_at
-                  ? 'bg-[#EFECE5] text-[#A29C92] line-through'
-                  : 'bg-[#5B8A72]/16 text-[#355D49] hover:bg-[#5B8A72]/26'
+                  ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
+                  : 'bg-[var(--sage-soft)] text-[var(--sage-ink)]'
               "
               @dragstart="onDragStart($event, todo)"
               @click="emit('edit', todo)"
@@ -737,11 +737,11 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           :style="{ height: `${24 * HOUR_HEIGHT}px` }"
         >
           <!-- Hour Gutter -->
-          <div class="relative border-r border-[#E7E3D9] bg-[#FAF9F5]/80">
+          <div class="relative border-r border-[var(--border)] bg-[var(--surface-subtle)]">
             <div
               v-for="h in HOURS"
               :key="h"
-              class="tabular-nums absolute right-1.5 -translate-y-1/2 text-[10px] text-[#9A948A]"
+              class="tabular-nums absolute right-1.5 -translate-y-1/2 text-[10px] text-[var(--ink-muted)]"
               :style="{ top: `${h * HOUR_HEIGHT}px` }"
             >
               {{ h === 0 ? '' : `${String(h).padStart(2, '0')}:00` }}
@@ -752,16 +752,16 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           <div
             v-for="day in weekDays"
             :key="day.dateStr"
-            class="relative border-r border-[#EFECE5] last:border-r-0"
-            :class="day.dateStr === todayStr ? 'bg-[#FDF8F5]/50' : ''"
+            class="relative border-r border-[var(--border-grid)] last:border-r-0"
+            :class="day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : ''"
             @mousedown.left="startSlotSelect($event, day.dateStr)"
           >
             <!-- Hour drop slots & horizontal grid lines -->
             <div
               v-for="h in HOURS"
               :key="h"
-              class="border-b border-[#F0EDE6] transition-colors"
-              :class="dragOverKey === `${day.dateStr}-${h}` ? 'bg-[#D97757]/12' : ''"
+              class="border-b border-[var(--border-grid)] transition-colors"
+              :class="dragOverKey === `${day.dateStr}-${h}` ? 'bg-[var(--accent-soft)]' : ''"
               :style="{ height: `${HOUR_HEIGHT}px` }"
               @dragover.prevent="dragOverKey = `${day.dateStr}-${h}`"
               @dragleave="dragOverKey = null"
@@ -774,14 +774,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               class="pointer-events-none absolute inset-x-0 z-20 flex items-center"
               :style="{ top: `${(nowMinutes / 60) * HOUR_HEIGHT}px` }"
             >
-              <span class="-ml-1 h-2 w-2 rounded-full bg-[#D97757]" />
-              <span class="h-[1.5px] flex-1 bg-[#D97757]/85" />
+              <span class="-ml-1 h-2 w-2 rounded-full bg-[var(--accent)]" />
+              <span class="h-[1.5px] flex-1 bg-[var(--accent)]" />
             </div>
 
             <!-- Drag-select preview highlight -->
             <div
               v-if="selectingSlot && selectingSlot.dateStr === day.dateStr"
-              class="tabular-nums pointer-events-none absolute inset-x-1 z-10 rounded-lg border border-[#D97757] bg-[#D97757]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#A94D30]"
+              class="tabular-nums pointer-events-none absolute inset-x-1 z-10 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]"
               :style="{
                 top: `${(Math.min(selectingSlot.anchorMin, selectingSlot.currentMin) / 60) * HOUR_HEIGHT}px`,
                 height: `${Math.max(24, (Math.abs(selectingSlot.currentMin - selectingSlot.anchorMin) / 60) * HOUR_HEIGHT)}px`,
@@ -797,13 +797,13 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               :key="item.todo.id"
               data-todo-block="true"
               draggable="true"
-              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1.5 py-1 text-[10px] leading-tight shadow-[0_1px_2px_rgba(36,34,31,0.05)] transition"
+              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1.5 py-1 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
               :class="
                 item.todo.completed_at
-                  ? 'border-[#E2DDD2] border-l-[#B2ACA1] bg-[#F2EFE8] text-[#9A948A] line-through'
+                  ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                   : item.todo.kind === 'meeting'
-                    ? 'border-[#E9C8BA] border-l-[#D97757] bg-[#FDF4EF] text-[#8E3F25] hover:bg-[#FAE9E0]'
-                    : 'border-[#CBE0D4] border-l-[#5B8A72] bg-[#F2F8F4] text-[#2F5542] hover:bg-[#E7F3EC]'
+                    ? 'border-[var(--accent-border)] border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]'
               "
               :style="{
                 top: `${item.topPx + 1}px`,
@@ -814,7 +814,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, item.todo)"
               @click.stop="emit('edit', item.todo)"
             >
-              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex items-center gap-0.5 text-[9px] opacity-80">
+              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex items-center gap-0.5 text-[9px] opacity-85">
                 <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                 <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
               </div>
@@ -828,20 +828,21 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
     <!-- Quick Timed Slot Composer Popover (Week View) -->
     <div
       v-if="slotComposer"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1E1C]/30 p-4 backdrop-blur-xs"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      :style="{ backgroundColor: 'var(--overlay-bg)' }"
       @click.self="slotComposer = null"
     >
       <form
-        class="w-full max-w-xs space-y-3 rounded-2xl border border-[#E2DDD2] bg-[#FAF9F5] p-4 text-xs text-[#24221F] shadow-2xl"
+        class="w-full max-w-xs space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4 text-xs text-[var(--ink)] shadow-2xl"
         @submit.prevent="submitSlotComposer"
       >
         <div class="flex items-center justify-between">
-          <span class="tabular-nums font-medium text-[#4F4B45]">
+          <span class="tabular-nums font-medium text-[var(--ink-secondary)]">
             {{ slotComposer.dateStr }} · {{ formatMinHm(slotComposer.startMin) }}–{{ formatMinHm(slotComposer.endMin) }}
           </span>
           <button
             type="button"
-            class="rounded-md p-0.5 text-[#8C877E] hover:bg-black/5"
+            class="rounded-md p-0.5 text-[var(--ink-muted)] hover:bg-[var(--recessed)]"
             @click="slotComposer = null"
           >
             <X class="h-3.5 w-3.5" />
@@ -853,15 +854,15 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           type="text"
           autofocus
           placeholder="输入待办或会议标题..."
-          class="w-full rounded-xl border border-[#D97757]/60 bg-white px-3 py-2 text-[#24221F] outline-none"
+          class="w-full rounded-xl border border-[var(--accent)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] outline-none"
         />
 
         <div class="flex items-center justify-between gap-2">
-          <div class="flex rounded-xl bg-[#ECE8DF] p-0.5 text-[11px]">
+          <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-[11px]">
             <button
               type="button"
               class="rounded-lg px-2.5 py-0.5 font-medium transition"
-              :class="slotComposer.kind === 'meeting' ? 'bg-white text-[#B85838] shadow-xs' : 'text-[#6F6B63]'"
+              :class="slotComposer.kind === 'meeting' ? 'bg-[var(--surface)] text-[var(--accent-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="slotComposer.kind = 'meeting'"
             >
               会议
@@ -869,7 +870,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             <button
               type="button"
               class="rounded-lg px-2.5 py-0.5 font-medium transition"
-              :class="slotComposer.kind === 'task' ? 'bg-white text-[#355D49] shadow-xs' : 'text-[#6F6B63]'"
+              :class="slotComposer.kind === 'task' ? 'bg-[var(--surface)] text-[var(--sage-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="slotComposer.kind = 'task'"
             >
               任务
@@ -878,7 +879,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
 
           <button
             type="submit"
-            class="rounded-xl bg-[#D97757] px-3.5 py-1.5 font-medium text-white transition hover:bg-[#C56444]"
+            class="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white transition hover:bg-[var(--accent-hover)]"
           >
             创建
           </button>

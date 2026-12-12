@@ -172,25 +172,26 @@ function handleSave() {
 <template>
   <div
     v-if="todo"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1E1C]/35 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+    :style="{ backgroundColor: 'var(--overlay-bg)' }"
     @click.self="emit('close')"
   >
-    <div class="w-full max-w-md rounded-2xl border border-[#DFDBD0] bg-[#FAF9F5] p-5 text-[#24221F] shadow-2xl">
-      <header class="mb-4 flex items-center justify-between border-b border-[#E7E3D9] pb-3">
+    <div class="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
+      <header class="mb-4 flex items-center justify-between border-b border-[var(--border)] pb-3">
         <div class="flex items-center gap-2">
-          <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[#D97757]" />
-          <Calendar v-else class="h-4 w-4 text-[#5B8A72]" />
-          <h3 class="font-editorial text-base font-semibold text-[#1F1E1C]">编辑待办</h3>
+          <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[var(--accent)]" />
+          <Calendar v-else class="h-4 w-4 text-[var(--sage)]" />
+          <h3 class="font-editorial text-base font-semibold text-[var(--ink-strong)]">编辑待办</h3>
           <span
             v-if="isFromExternal"
-            class="rounded-md bg-[#D97757]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#B85838]"
+            class="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]"
           >
             外部来源同步
           </span>
         </div>
         <button
           type="button"
-          class="rounded-lg p-1 text-[#7D786F] transition hover:bg-black/5 hover:text-[#1F1E1C]"
+          class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
           @click="emit('close')"
         >
           <X class="h-4 w-4" />
@@ -199,22 +200,22 @@ function handleSave() {
 
       <form class="space-y-3.5 text-xs" @submit.prevent="handleSave">
         <div>
-          <label class="mb-1 block font-medium text-[#6F6B63]">标题</label>
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">标题</label>
           <input
             v-model="title"
             type="text"
-            class="w-full rounded-xl border border-[#E2DDD2] bg-white px-3 py-2 text-[#24221F] outline-none focus:border-[#D97757]"
+            class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
           />
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="mb-1 block font-medium text-[#6F6B63]">类型</label>
-            <div class="flex rounded-xl bg-[#ECE8DF] p-0.5">
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">类型</label>
+            <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
               <button
                 type="button"
                 class="flex-1 rounded-lg py-1 font-medium transition"
-                :class="kind === 'task' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
+                :class="kind === 'task' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
                 @click="kind = 'task'"
               >
                 任务
@@ -222,7 +223,7 @@ function handleSave() {
               <button
                 type="button"
                 class="flex-1 rounded-lg py-1 font-medium transition"
-                :class="kind === 'meeting' ? 'bg-white text-[#B85838] shadow-xs' : 'text-[#6F6B63]'"
+                :class="kind === 'meeting' ? 'bg-[var(--surface)] text-[var(--accent-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
                 @click="kind = 'meeting'"
               >
                 会议（自动完成）
@@ -231,15 +232,15 @@ function handleSave() {
           </div>
 
           <div>
-            <label class="mb-1 block font-medium text-[#6F6B63]">四象限属性</label>
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">四象限属性</label>
             <div class="flex gap-1.5">
               <button
                 type="button"
                 class="flex-1 rounded-xl border py-1 font-medium transition"
                 :class="
                   important
-                    ? 'border-[#D97757]/50 bg-[#D97757]/12 text-[#B85838]'
-                    : 'border-[#E2DDD2] bg-white text-[#767168]'
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]'
                 "
                 @click="important = !important"
               >
@@ -250,8 +251,8 @@ function handleSave() {
                 class="flex-1 rounded-xl border py-1 font-medium transition"
                 :class="
                   urgent
-                    ? 'border-[#C48A3A]/50 bg-[#C48A3A]/14 text-[#996822]'
-                    : 'border-[#E2DDD2] bg-white text-[#767168]'
+                    ? 'border-[var(--ochre)] bg-[var(--ochre-soft)] text-[var(--ochre-ink)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]'
                 "
                 @click="urgent = !urgent"
               >
@@ -262,13 +263,13 @@ function handleSave() {
         </div>
 
         <div>
-          <label class="mb-1 block font-medium text-[#6F6B63]">排期形态</label>
-          <div class="flex rounded-xl bg-[#ECE8DF] p-0.5">
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">排期形态</label>
+          <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
             <button
               type="button"
               :disabled="kind === 'meeting'"
               class="flex-1 rounded-lg py-1 font-medium transition disabled:opacity-40"
-              :class="scheduleKind === 'none' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
+              :class="scheduleKind === 'none' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'none'"
             >
               无排期
@@ -277,7 +278,7 @@ function handleSave() {
               type="button"
               :disabled="kind === 'meeting'"
               class="flex-1 rounded-lg py-1 font-medium transition disabled:opacity-40"
-              :class="scheduleKind === 'all_day' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
+              :class="scheduleKind === 'all_day' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'all_day'"
             >
               全天
@@ -285,7 +286,7 @@ function handleSave() {
             <button
               type="button"
               class="flex-1 rounded-lg py-1 font-medium transition"
-              :class="scheduleKind === 'timed' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
+              :class="scheduleKind === 'timed' ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs' : 'text-[var(--ink-muted)]'"
               @click="scheduleKind = 'timed'"
             >
               定时
@@ -295,19 +296,19 @@ function handleSave() {
 
         <div v-if="scheduleKind === 'all_day'" class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="mb-1 block font-medium text-[#6F6B63]">开始日期</label>
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">开始日期</label>
             <input
               v-model="startDate"
               type="date"
-              class="w-full rounded-xl border border-[#E2DDD2] bg-white px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
+              class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
           </div>
           <div>
-            <label class="mb-1 block font-medium text-[#6F6B63]">结束日期</label>
+            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">结束日期</label>
             <input
               v-model="endDate"
               type="date"
-              class="w-full rounded-xl border border-[#E2DDD2] bg-white px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
+              class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
           </div>
         </div>
@@ -315,31 +316,31 @@ function handleSave() {
         <div v-if="scheduleKind === 'timed'" class="space-y-2.5">
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label class="mb-1 block font-medium text-[#6F6B63]">开始时间</label>
+              <label class="mb-1 block font-medium text-[var(--ink-secondary)]">开始时间</label>
               <input
                 v-model="startDateTime"
                 type="datetime-local"
-                class="w-full rounded-xl border border-[#E2DDD2] bg-white px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
+                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div>
-              <label class="mb-1 block font-medium text-[#6F6B63]">
+              <label class="mb-1 block font-medium text-[var(--ink-secondary)]">
                 结束时间{{ kind === 'meeting' ? '（必填）' : '（可选）' }}
               </label>
               <input
                 v-model="endDateTime"
                 type="datetime-local"
-                class="w-full rounded-xl border border-[#E2DDD2] bg-white px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
+                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
           </div>
 
           <div class="flex items-center gap-2">
-            <Bell class="h-3.5 w-3.5 text-[#7D786F]" />
-            <span class="font-medium text-[#6F6B63]">提醒</span>
+            <Bell class="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <span class="font-medium text-[var(--ink-secondary)]">提醒</span>
             <select
               v-model="remindBefore"
-              class="flex-1 rounded-xl border border-[#E2DDD2] bg-white px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
+              class="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             >
               <option v-for="opt in REMIND_OPTIONS" :key="String(opt.value)" :value="opt.value">
                 {{ opt.label }}
@@ -349,20 +350,20 @@ function handleSave() {
         </div>
 
         <div>
-          <label class="mb-1 block font-medium text-[#6F6B63]">备注（本地保留，不会被外部同步覆盖）</label>
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">备注（本地保留，不会被外部同步覆盖）</label>
           <textarea
             v-model="notes"
             rows="3"
             placeholder="纯文本备注..."
-            class="w-full resize-none rounded-xl border border-[#E2DDD2] bg-white px-3 py-2 text-[#24221F] placeholder-[#A29C92] outline-none focus:border-[#D97757]"
+            class="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
         </div>
 
-        <p v-if="errorMsg" class="rounded-xl bg-[#C5503B]/10 px-3 py-2 text-[#B83B26]">
+        <p v-if="errorMsg" class="rounded-xl bg-[#C5503B]/15 px-3 py-2 text-[#C5503B]">
           {{ errorMsg }}
         </p>
 
-        <footer class="flex items-center justify-between border-t border-[#E7E3D9] pt-3.5">
+        <footer class="flex items-center justify-between border-t border-[var(--border)] pt-3.5">
           <button
             type="button"
             class="flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-[#C5503B] transition hover:bg-[#C5503B]/10"
@@ -375,14 +376,14 @@ function handleSave() {
           <div class="flex gap-2">
             <button
               type="button"
-              class="rounded-xl border border-[#E2DDD2] bg-white px-3.5 py-1.5 font-medium text-[#57534C] transition hover:bg-[#F3F1EB]"
+              class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)]"
               @click="emit('close')"
             >
               取消
             </button>
             <button
               type="submit"
-              class="rounded-xl bg-[#D97757] px-4 py-1.5 font-medium text-white shadow-xs transition hover:bg-[#C56444]"
+              class="rounded-xl bg-[var(--accent)] px-4 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
             >
               保存
             </button>

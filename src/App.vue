@@ -5,6 +5,8 @@ import {
   LayoutGrid,
   ListTodo,
   Lock,
+  Monitor,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -12,6 +14,7 @@ import {
   Pin,
   PinOff,
   Settings,
+  Sun,
   Unlock,
 } from 'lucide-vue-next';
 import QuadrantView from '@/components/QuadrantView.vue';
@@ -39,6 +42,7 @@ import {
   type CreateTodoInput,
   type Quadrant,
   type Schedule,
+  type ThemeMode,
   type Todo,
   type UpdateTodoInput,
   type WindowMode,
@@ -50,8 +54,9 @@ const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week'>('month');
 const windowMode = ref<WindowMode>('desktop');
+const theme = ref<ThemeMode>('claude-light');
 const locked = ref(false);
-const opacity = ref(0.95);
+const opacity = ref(0.94);
 const leftCollapsed = ref(false);
 const rightCollapsed = ref(false);
 const splitRatio = ref(0.46);
@@ -59,6 +64,20 @@ const splitRatio = ref(0.46);
 let unlistenTodos: (() => void) | null = null;
 let unlistenWindowMode: (() => void) | null = null;
 let unlistenOpenSettings: (() => void) | null = null;
+let mediaQuery: MediaQueryList | null = null;
+
+function applyThemeToDom(mode: ThemeMode) {
+  const isDark =
+    mode === 'claude-dark' ||
+    (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+}
+
+function handleSystemThemeChange() {
+  if (theme.value === 'system') {
+    applyThemeToDom('system');
+  }
+}
 
 async function refreshTodos() {
   todos.value = await listTodos(true);
@@ -67,6 +86,12 @@ async function refreshTodos() {
 onMounted(async () => {
   const settings = await getSettings();
   windowMode.value = settings.window.mode;
+  theme.value = settings.window.theme ?? 'claude-light';
+  applyThemeToDom(theme.value);
+
+  mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  mediaQuery.addEventListener('change', handleSystemThemeChange);
+
   locked.value = settings.window.locked;
   opacity.value = settings.window.opacity;
   splitRatio.value = settings.window.split_ratio;
@@ -89,7 +114,26 @@ onUnmounted(() => {
   unlistenTodos?.();
   unlistenWindowMode?.();
   unlistenOpenSettings?.();
+  mediaQuery?.removeEventListener('change', handleSystemThemeChange);
 });
+
+function selectTheme(next: ThemeMode) {
+  theme.value = next;
+  applyThemeToDom(next);
+  void saveWindowLayout({ theme: next });
+}
+
+function cycleTheme() {
+  const order: ThemeMode[] = ['claude-light', 'claude-dark', 'system'];
+  const idx = order.indexOf(theme.value);
+  selectTheme(order[(idx + 1) % order.length]);
+}
+
+function themeLabel(t: ThemeMode): string {
+  if (t === 'claude-light') return '主题：Claude 暖白（点击切换）';
+  if (t === 'claude-dark') return '主题：Claude 暖黑（点击切换）';
+  return '主题：跟随系统（点击切换）';
+}
 
 async function handleCreate(input: CreateTodoInput) {
   await createTodo(input);
@@ -192,32 +236,35 @@ function toggleRightCollapse() {
 
 <template>
   <div
-    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[#DFDBD0] text-[#24221F] shadow-[0_18px_50px_rgba(36,34,31,0.14)] backdrop-blur-xl transition-colors"
-    :style="{ backgroundColor: `rgba(247, 245, 240, ${opacity})` }"
+    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] text-[var(--ink)] backdrop-blur-xl transition-colors"
+    :style="{
+      backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
+      boxShadow: 'var(--shadow-window)',
+    }"
   >
     <!-- Claude-inspired Warm Minimal Top Bar -->
     <header
-      class="flex h-12 shrink-0 items-center justify-between border-b border-[#E7E3D9] px-4"
+      class="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] px-4"
       :data-tauri-drag-region="locked ? undefined : true"
     >
       <div class="flex items-center gap-3">
         <div class="flex items-center gap-2">
-          <div class="flex h-6 w-6 items-center justify-center rounded-lg bg-[#D97757]/15 text-[#D97757]">
+          <div class="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
             <Calendar class="h-3.5 w-3.5" />
           </div>
-          <span class="font-editorial text-[15px] font-semibold tracking-tight text-[#1F1E1C]">
+          <span class="font-editorial text-[15px] font-semibold tracking-tight text-[var(--ink-strong)]">
             DesktopCalendar
           </span>
         </div>
 
-        <div class="flex rounded-xl bg-[#ECE8DF] p-0.5 text-xs">
+        <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-xs">
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 font-medium transition"
             :class="
               leftTab === 'quadrant'
-                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
-                : 'text-[#6F6B63] hover:text-[#24221F]'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             @click="selectLeftTab('quadrant')"
           >
@@ -229,8 +276,8 @@ function toggleRightCollapse() {
             class="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 font-medium transition"
             :class="
               leftTab === 'list'
-                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
-                : 'text-[#6F6B63] hover:text-[#24221F]'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
             @click="selectLeftTab('list')"
           >
@@ -240,7 +287,7 @@ function toggleRightCollapse() {
         </div>
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-[#6F6B63]">
+      <div class="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
         <label class="flex items-center gap-1.5 text-[11px]" title="背景透明度">
           <span>透明</span>
           <input
@@ -249,18 +296,29 @@ function toggleRightCollapse() {
             max="1"
             step="0.02"
             :value="opacity"
-            class="h-1 w-14 cursor-pointer accent-[#D97757]"
+            class="h-1 w-14 cursor-pointer accent-[var(--accent)]"
             @input="handleOpacityChange"
           />
         </label>
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium text-[#57534C] transition hover:border-[#E2DDD2] hover:bg-white/80 hover:text-[#1F1E1C]"
-          title="打开设置（外部来源、常规与提醒）"
+          class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+          :title="themeLabel(theme)"
+          @click="cycleTheme"
+        >
+          <Sun v-if="theme === 'claude-light'" class="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Moon v-else-if="theme === 'claude-dark'" class="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Monitor v-else class="h-3.5 w-3.5 text-[var(--accent)]" />
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+          title="打开设置（外部来源、主题与提醒）"
           @click="sourcesOpen = true"
         >
-          <Settings class="h-3.5 w-3.5 text-[#D97757]" />
+          <Settings class="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>设置</span>
         </button>
 
@@ -269,8 +327,8 @@ function toggleRightCollapse() {
           class="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
           :class="
             windowMode === 'floating'
-              ? 'border-[#D97757]/35 bg-[#D97757]/12 text-[#B85838]'
-              : 'border-[#E2DDD2] bg-white/70 text-[#57534C] hover:bg-white hover:text-[#1F1E1C]'
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+              : 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink-secondary)] hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]'
           "
           :title="windowMode === 'desktop' ? '当前已嵌入桌面，点击浮起置顶' : '当前浮起置顶，点击钉回桌面'"
           @click="handleToggleWindowMode"
@@ -285,8 +343,8 @@ function toggleRightCollapse() {
           class="rounded-lg p-1.5 transition"
           :class="
             locked
-              ? 'bg-[#D97757]/15 text-[#B85838]'
-              : 'text-[#767168] hover:bg-white/80 hover:text-[#1F1E1C]'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+              : 'text-[var(--ink-muted)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]'
           "
           :title="locked ? '已锁定位置，点击解锁' : '锁定窗口位置'"
           @click="handleToggleLocked"
@@ -295,10 +353,10 @@ function toggleRightCollapse() {
           <Unlock v-else class="h-3.5 w-3.5" />
         </button>
 
-        <div class="flex items-center gap-0.5 border-l border-[#E2DDD2] pl-1.5">
+        <div class="flex items-center gap-0.5 border-l border-[var(--border)] pl-1.5">
           <button
             type="button"
-            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
+            class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
             :title="leftCollapsed ? '展开左栏' : '折叠左栏'"
             @click="toggleLeftCollapse"
           >
@@ -307,7 +365,7 @@ function toggleRightCollapse() {
           </button>
           <button
             type="button"
-            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
+            class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
             :title="rightCollapsed ? '展开日历栏' : '折叠日历栏'"
             @click="toggleRightCollapse"
           >
@@ -346,7 +404,7 @@ function toggleRightCollapse() {
 
       <div
         v-if="!leftCollapsed && !rightCollapsed"
-        class="mx-2.5 w-1 shrink-0 cursor-col-resize rounded-full bg-[#E5E0D5] transition hover:bg-[#D97757]/60"
+        class="mx-2.5 w-1 shrink-0 cursor-col-resize rounded-full bg-[var(--border)] transition hover:bg-[var(--accent)]"
         title="拖动调节分栏比例"
         @mousedown.prevent="startResize"
       />
@@ -372,8 +430,10 @@ function toggleRightCollapse() {
 
     <SourcesModal
       :open="sourcesOpen"
+      :theme="theme"
       @close="sourcesOpen = false"
       @synced="refreshTodos"
+      @update:theme="selectTheme"
     />
   </div>
 </template>

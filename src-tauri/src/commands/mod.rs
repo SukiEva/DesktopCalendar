@@ -172,6 +172,7 @@ pub struct WindowLayoutPatch {
     pub right_collapsed: Option<bool>,
     pub left_tab: Option<String>,
     pub calendar_view: Option<String>,
+    pub theme: Option<String>,
 }
 
 #[tauri::command]
@@ -194,6 +195,11 @@ pub fn save_window_layout(
     }
     if let Some(v) = patch.calendar_view {
         settings.window.calendar_view = v;
+    }
+    if let Some(v) = patch.theme {
+        if matches!(v.as_str(), "claude-light" | "claude-dark" | "system") {
+            settings.window.theme = v;
+        }
     }
     db.save_settings(&settings).map_err(ApiError::from)?;
     Ok(())
