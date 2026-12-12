@@ -26,6 +26,18 @@
 
 ---
 
+## 界面预览
+
+| 浅色模式 · 四象限 + 月视图 | 深色模式 · 分组列表 + 日视图 |
+| :---: | :---: |
+| ![浅色模式四象限与月视图](docs/screenshots/light-quadrant-month.png) | ![深色模式分组列表与日视图](docs/screenshots/dark-list-day.png) |
+
+<p align="center">
+  <img src="docs/screenshots/settings-themes.png" alt="设置与 15 套浅/深配色主题" width="76%" />
+</p>
+
+---
+
 ## 核心特性
 
 - **四象限 + 分组列表 + 月/周/日三视图**
@@ -126,13 +138,6 @@ claude mcp add --transport http desktop-calendar http://127.0.0.1:17890/mcp \
 | [数据模型与 Schema](docs/data-model.md) | SQLite 表结构、迁移与字段归属规则 |
 | [接口契约](docs/api-contracts.md) | Tauri IPC、TodoSource Trait、HTTP Pull / Push 与 MCP 契约 |
 | [领域术语表](CONTEXT.md) | 核心领域概念与命名约定 |
-
-### 架构决策记录（ADR）
-- [ADR-0001：单一待办实体](docs/adr/0001-single-todo-entity.md)
-- [ADR-0002：排期三种形态与时间存储](docs/adr/0002-schedule-shapes-and-time-storage.md)
-- [ADR-0003：零轮询原生桌面嵌入窗口](docs/adr/0003-desktop-embedded-window.md)
-- [ADR-0004：外部来源单向流入架构](docs/adr/0004-external-source-ingestion-architecture.md)
-- [ADR-0005：技术栈与 Rust 核心边界](docs/adr/0005-tech-stack-and-rust-core-boundary.md)
 
 ---
 
