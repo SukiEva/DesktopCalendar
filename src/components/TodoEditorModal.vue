@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { Bell, Calendar, ExternalLink, Link2, Trash2, Video, X } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import {
   formatLocalDate,
+  type CreateTodoInput,
   type RemindMinutes,
   type Schedule,
   type Todo,
@@ -11,16 +12,23 @@ import {
   type UpdateTodoInput,
 } from '@/types/domain';
 
+export type TodoModalState =
+  | { mode: 'create'; draft: Partial<CreateTodoInput> }
+  | { mode: 'edit'; todo: Todo }
+  | null;
+
 const props = defineProps<{
-  todo: Todo | null;
+  state: TodoModalState;
 }>();
 
 const emit = defineEmits<{
   close: [];
+  create: [input: CreateTodoInput];
   save: [input: UpdateTodoInput];
   delete: [id: string];
 }>();
 
+const titleInputRef = ref<HTMLInputElement | null>(null);
 const title = ref('');
 const notes = ref('');
 const link = ref('');
@@ -63,41 +71,72 @@ function defaultTimedRange(): [string, string] {
 }
 
 watch(
-  () => props.todo,
-  (t) => {
+  () => props.state,
+  async (st) => {
     errorMsg.value = '';
-    if (!t) return;
-    title.value = t.title;
-    notes.value = t.notes;
-    link.value = t.link ?? '';
-    kind.value = t.kind;
-    important.value = t.important;
-    urgent.value = t.urgent;
-    remindBefore.value = t.remind_before_minutes;
+    if (!st) return;
 
     const todayStr = formatLocalDate(new Date());
     const [defStart, defEnd] = defaultTimedRange();
 
-    scheduleKind.value = t.schedule.kind;
-    if (t.schedule.kind === 'all_day') {
-      startDate.value = t.schedule.start_date;
-      endDate.value = t.schedule.end_date;
-      startDateTime.value = defStart;
-      endDateTime.value = defEnd;
-    } else if (t.schedule.kind === 'timed') {
-      startDate.value = todayStr;
-      endDate.value = todayStr;
-      startDateTime.value = unixToLocalInput(t.schedule.start_at);
-      endDateTime.value = t.schedule.end_at ? unixToLocalInput(t.schedule.end_at) : '';
+    if (st.mode === 'edit') {
+      const t = st.todo;
+      title.value = t.title;
+      notes.value = t.notes;
+      link.value = t.link ?? '';
+      kind.value = t.kind;
+      important.value = t.important;
+      urgent.value = t.urgent;
+      remindBefore.value = t.remind_before_minutes;
+      applyScheduleToFields(t.schedule, todayStr, defStart, defEnd);
     } else {
-      startDate.value = todayStr;
-      endDate.value = todayStr;
-      startDateTime.value = defStart;
-      endDateTime.value = defEnd;
+      const d = st.draft;
+      title.value = d.title ?? '';
+      notes.value = d.notes ?? '';
+      link.value = d.link ?? '';
+      kind.value = d.kind ?? 'task';
+      important.value = d.important ?? false;
+      urgent.value = d.urgent ?? false;
+      const sched: Schedule = d.schedule ?? { kind: 'none' };
+      remindBefore.value =
+        d.remind_before_minutes !== undefined
+          ? d.remind_before_minutes
+          : sched.kind === 'timed' && kind.value === 'meeting'
+            ? 10
+            : null;
+      applyScheduleToFields(sched, todayStr, defStart, defEnd);
     }
+
+    await nextTick();
+    titleInputRef.value?.focus();
   },
   { immediate: true },
 );
+
+function applyScheduleToFields(
+  sched: Schedule,
+  todayStr: string,
+  defStart: string,
+  defEnd: string,
+) {
+  scheduleKind.value = sched.kind;
+  if (sched.kind === 'all_day') {
+    startDate.value = sched.start_date;
+    endDate.value = sched.end_date;
+    startDateTime.value = defStart;
+    endDateTime.value = defEnd;
+  } else if (sched.kind === 'timed') {
+    startDate.value = todayStr;
+    endDate.value = todayStr;
+    startDateTime.value = unixToLocalInput(sched.start_at);
+    endDateTime.value = sched.end_at ? unixToLocalInput(sched.end_at) : '';
+  } else {
+    startDate.value = todayStr;
+    endDate.value = todayStr;
+    startDateTime.value = defStart;
+    endDateTime.value = defEnd;
+  }
+}
 
 watch(kind, (nextKind) => {
   if (nextKind === 'meeting') {
@@ -107,13 +146,20 @@ watch(kind, (nextKind) => {
       if (!startDateTime.value) startDateTime.value = s;
       if (!endDateTime.value) endDateTime.value = e;
     }
+    if (props.state?.mode === 'create' && remindBefore.value === null) {
+      remindBefore.value = 10;
+    }
   }
 });
 
-const isFromExternal = computed(() => Boolean(props.todo?.source_id));
+const isEditMode = computed(() => props.state?.mode === 'edit');
+const isFromExternal = computed(
+  () => props.state?.mode === 'edit' && Boolean(props.state.todo.source_id),
+);
 
-function handleSave() {
-  if (!props.todo) return;
+function handleSubmit() {
+  const st = props.state;
+  if (!st) return;
   errorMsg.value = '';
 
   const trimmedTitle = title.value.trim();
@@ -165,33 +211,60 @@ function handleSave() {
     return;
   }
 
-  emit('save', {
-    id: props.todo.id,
-    title: trimmedTitle,
-    notes: notes.value,
-    link: trimmedLink,
-    kind: kind.value,
-    important: important.value,
-    urgent: urgent.value,
-    schedule,
-    remind_before_minutes: schedule.kind === 'timed' ? remindBefore.value : null,
-  });
+  const remindVal = schedule.kind === 'timed' ? remindBefore.value : null;
+
+  if (st.mode === 'create') {
+    emit('create', {
+      title: trimmedTitle,
+      notes: notes.value,
+      link: trimmedLink,
+      kind: kind.value,
+      important: important.value,
+      urgent: urgent.value,
+      schedule,
+      remind_before_minutes: remindVal,
+    });
+  } else {
+    emit('save', {
+      id: st.todo.id,
+      title: trimmedTitle,
+      notes: notes.value,
+      link: trimmedLink,
+      kind: kind.value,
+      important: important.value,
+      urgent: urgent.value,
+      schedule,
+      remind_before_minutes: remindVal,
+    });
+  }
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    handleSubmit();
+  } else if (e.key === 'Escape') {
+    emit('close');
+  }
 }
 </script>
 
 <template>
   <div
-    v-if="todo"
+    v-if="state"
     class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
     :style="{ backgroundColor: 'var(--overlay-bg)' }"
     @click.self="emit('close')"
+    @keydown="handleKeydown"
   >
     <div class="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
       <header class="mb-4 flex items-center justify-between border-b border-[var(--border)] pb-3">
         <div class="flex items-center gap-2">
           <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[var(--accent)]" />
           <Calendar v-else class="h-4 w-4 text-[var(--sage)]" />
-          <h3 class="font-editorial text-base font-semibold text-[var(--ink-strong)]">编辑待办</h3>
+          <h3 class="font-editorial text-base font-semibold text-[var(--ink-strong)]">
+            {{ isEditMode ? '编辑待办' : '新建待办' }}
+          </h3>
           <span
             v-if="isFromExternal"
             class="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]"
@@ -208,13 +281,15 @@ function handleSave() {
         </button>
       </header>
 
-      <form class="space-y-3.5 text-xs" @submit.prevent="handleSave">
+      <form class="space-y-3.5 text-xs" @submit.prevent="handleSubmit">
         <div>
           <label class="mb-1 block font-medium text-[var(--ink-secondary)]">标题</label>
           <input
+            ref="titleInputRef"
             v-model="title"
             type="text"
-            class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            placeholder="准备做什么？"
+            class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
         </div>
 
@@ -400,13 +475,15 @@ function handleSave() {
 
         <footer class="flex items-center justify-between border-t border-[var(--border)] pt-3.5">
           <button
+            v-if="state.mode === 'edit'"
             type="button"
             class="flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-[#C5503B] transition hover:bg-[#C5503B]/10"
-            @click="emit('delete', todo.id)"
+            @click="emit('delete', state.todo.id)"
           >
             <Trash2 class="h-3.5 w-3.5" />
             <span>删除</span>
           </button>
+          <span v-else class="text-[10px] text-[var(--ink-muted)]">⌘/Ctrl + Enter 快捷创建</span>
 
           <div class="flex gap-2">
             <button
@@ -420,7 +497,7 @@ function handleSave() {
               type="submit"
               class="rounded-xl bg-[var(--accent)] px-4 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
             >
-              保存
+              {{ isEditMode ? '保存' : '创建' }}
             </button>
           </div>
         </footer>

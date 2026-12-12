@@ -20,7 +20,7 @@ import {
 import QuadrantView from '@/components/QuadrantView.vue';
 import ListView from '@/components/ListView.vue';
 import CalendarView from '@/components/CalendarView.vue';
-import TodoEditorModal from '@/components/TodoEditorModal.vue';
+import TodoEditorModal, { type TodoModalState } from '@/components/TodoEditorModal.vue';
 import SourcesModal from '@/components/SourcesModal.vue';
 import {
   createTodo,
@@ -49,7 +49,7 @@ import {
 } from '@/types/domain';
 
 const todos = ref<Todo[]>([]);
-const editingTodo = ref<Todo | null>(null);
+const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week'>('month');
@@ -137,7 +137,16 @@ function themeLabel(t: ThemeMode): string {
 
 async function handleCreate(input: CreateTodoInput) {
   await createTodo(input);
+  todoModal.value = null;
   await refreshTodos();
+}
+
+function openCreateModal(draft: Partial<CreateTodoInput>) {
+  todoModal.value = { mode: 'create', draft };
+}
+
+function openEditModal(todo: Todo) {
+  todoModal.value = { mode: 'edit', todo };
 }
 
 async function handleToggleComplete(id: string, completed: boolean) {
@@ -158,15 +167,15 @@ async function handleReschedule(id: string, schedule: Schedule) {
 
 async function handleDelete(id: string) {
   await deleteTodo(id);
-  if (editingTodo.value?.id === id) {
-    editingTodo.value = null;
+  if (todoModal.value?.mode === 'edit' && todoModal.value.todo.id === id) {
+    todoModal.value = null;
   }
   await refreshTodos();
 }
 
 async function handleSaveTodo(input: UpdateTodoInput) {
   await updateTodo(input);
-  editingTodo.value = null;
+  todoModal.value = null;
   await refreshTodos();
 }
 
@@ -386,18 +395,18 @@ function toggleRightCollapse() {
         <QuadrantView
           v-if="leftTab === 'quadrant'"
           :todos="todos"
-          @create="handleCreate"
+          @open-create="openCreateModal"
           @toggle-complete="handleToggleComplete"
           @move-quadrant="handleMoveQuadrant"
-          @edit="editingTodo = $event"
+          @edit="openEditModal"
           @delete="handleDelete"
         />
         <ListView
           v-else
           :todos="todos"
-          @create="handleCreate"
+          @open-create="openCreateModal"
           @toggle-complete="handleToggleComplete"
-          @edit="editingTodo = $event"
+          @edit="openEditModal"
           @delete="handleDelete"
         />
       </div>
@@ -414,16 +423,17 @@ function toggleRightCollapse() {
           :mode="calendarMode"
           :todos="todos"
           @update:mode="selectCalendarMode"
-          @create="handleCreate"
+          @open-create="openCreateModal"
           @reschedule="handleReschedule"
-          @edit="editingTodo = $event"
+          @edit="openEditModal"
         />
       </div>
     </main>
 
     <TodoEditorModal
-      :todo="editingTodo"
-      @close="editingTodo = null"
+      :state="todoModal"
+      @close="todoModal = null"
+      @create="handleCreate"
       @save="handleSaveTodo"
       @delete="handleDelete"
     />

@@ -17,13 +17,12 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  create: [input: CreateTodoInput];
+  openCreate: [draft: Partial<CreateTodoInput>];
   toggleComplete: [id: string, completed: boolean];
   edit: [todo: Todo];
   delete: [id: string];
 }>();
 
-const newTitle = ref('');
 const completedExpanded = ref(false);
 
 type GroupKey = 'overdue' | 'today' | 'tomorrow' | 'next7' | 'later' | 'unscheduled';
@@ -107,13 +106,6 @@ const completedTodos = computed(() =>
     .sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0)),
 );
 
-function submitQuickAdd() {
-  const title = newTitle.value.trim();
-  if (!title) return;
-  emit('create', { title, kind: 'task', schedule: { kind: 'none' } });
-  newTitle.value = '';
-}
-
 function onDragStart(e: DragEvent, todo: Todo) {
   e.dataTransfer?.setData('text/todo-id', todo.id);
   e.dataTransfer!.effectAllowed = 'move';
@@ -128,21 +120,17 @@ function scheduleBadge(todo: Todo): string | null {
 
 <template>
   <div class="flex h-full flex-col gap-3">
-    <form class="flex gap-2" @submit.prevent="submitQuickAdd">
-      <input
-        v-model="newTitle"
-        type="text"
-        placeholder="快速添加无排期待办，回车确认..."
-        class="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
-      />
+    <div class="flex items-center justify-between px-1">
+      <span class="text-[11px] text-[var(--ink-muted)]">按排期时间分组 · 组内按象限排序</span>
       <button
-        type="submit"
-        class="flex items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+        type="button"
+        class="flex items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+        @click="emit('openCreate', { kind: 'task', schedule: { kind: 'none' } })"
       >
         <Plus class="h-3.5 w-3.5" />
-        <span>添加</span>
+        <span>新建待办</span>
       </button>
-    </form>
+    </div>
 
     <div class="min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-1">
       <section v-for="group in activeGroups" :key="group.key" class="space-y-1.5">

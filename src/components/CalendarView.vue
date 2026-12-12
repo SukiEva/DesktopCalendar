@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video, X } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import {
   formatLocalDate,
@@ -8,7 +8,6 @@ import {
   type CreateTodoInput,
   type Schedule,
   type Todo,
-  type TodoKind,
 } from '@/types/domain';
 
 const props = defineProps<{
@@ -18,15 +17,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:mode': [mode: 'month' | 'week'];
-  create: [input: CreateTodoInput];
+  openCreate: [draft: Partial<CreateTodoInput>];
   reschedule: [id: string, schedule: Schedule];
   edit: [todo: Todo];
 }>();
 
 const cursorDate = ref(new Date());
 const dragOverKey = ref<string | null>(null);
-const creatingDate = ref<string | null>(null);
-const draftTitle = ref('');
 
 // Week timeline state
 const HOUR_HEIGHT = 48; // px per hour
@@ -40,13 +37,6 @@ const selectingSlot = ref<{
   dateStr: string;
   anchorMin: number;
   currentMin: number;
-} | null>(null);
-const slotComposer = ref<{
-  dateStr: string;
-  startMin: number;
-  endMin: number;
-  title: string;
-  kind: TodoKind;
 } | null>(null);
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -337,42 +327,24 @@ function startSlotSelect(e: MouseEvent, dateStr: string) {
     if (!selectingSlot.value) return;
     const s = selectingSlot.value;
     const startMin = Math.min(s.anchorMin, s.currentMin);
-    const endMin = Math.max(startMin + 30, Math.max(s.anchorMin, s.currentMin));
+    const endMin = Math.min(24 * 60, Math.max(startMin + 30, Math.max(s.anchorMin, s.currentMin)));
     selectingSlot.value = null;
-    slotComposer.value = {
-      dateStr: s.dateStr,
-      startMin,
-      endMin: Math.min(24 * 60, endMin),
-      title: '',
+
+    const [y, m, d] = s.dateStr.split('-').map(Number);
+    const startDt = new Date(y, m - 1, d, Math.floor(startMin / 60), startMin % 60, 0);
+    const endDt = new Date(y, m - 1, d, Math.floor(endMin / 60), endMin % 60, 0);
+    emit('openCreate', {
       kind: 'meeting',
-    };
+      schedule: {
+        kind: 'timed',
+        start_at: Math.floor(startDt.getTime() / 1000),
+        end_at: Math.floor(endDt.getTime() / 1000),
+      },
+    });
   };
 
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
-}
-
-function submitSlotComposer() {
-  const c = slotComposer.value;
-  if (!c) return;
-  const title = c.title.trim();
-  if (!title) {
-    slotComposer.value = null;
-    return;
-  }
-  const [y, m, d] = c.dateStr.split('-').map(Number);
-  const startDt = new Date(y, m - 1, d, Math.floor(c.startMin / 60), c.startMin % 60, 0);
-  const endDt = new Date(y, m - 1, d, Math.floor(c.endMin / 60), c.endMin % 60, 0);
-  emit('create', {
-    title,
-    kind: c.kind,
-    schedule: {
-      kind: 'timed',
-      start_at: Math.floor(startDt.getTime() / 1000),
-      end_at: Math.floor(endDt.getTime() / 1000),
-    },
-  });
-  slotComposer.value = null;
 }
 
 // --- Shared Navigation & Drag-Drop ---
@@ -391,23 +363,10 @@ function goToday() {
 }
 
 function openCreateOnDate(dateStr: string) {
-  creatingDate.value = dateStr;
-  draftTitle.value = '';
-}
-
-function submitCreateOnDate(dateStr: string) {
-  const title = draftTitle.value.trim();
-  if (!title) {
-    creatingDate.value = null;
-    return;
-  }
-  emit('create', {
-    title,
+  emit('openCreate', {
     kind: 'task',
     schedule: { kind: 'all_day', start_date: dateStr, end_date: dateStr },
   });
-  draftTitle.value = '';
-  creatingDate.value = null;
 }
 
 function onDragStart(e: DragEvent, todo: Todo) {
@@ -594,18 +553,6 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               :style="{ height: `${week.laneCount * 20}px` }"
             />
 
-            <input
-              v-if="creatingDate === cell.dateStr"
-              v-model="draftTitle"
-              type="text"
-              autofocus
-              placeholder="新建..."
-              class="mb-1 w-full rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] outline-none"
-              @keydown.enter.prevent="submitCreateOnDate(cell.dateStr)"
-              @keydown.escape="creatingDate = null"
-              @blur="submitCreateOnDate(cell.dateStr)"
-            />
-
             <div class="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
               <div
                 v-for="todo in singleDayTodosOnDate(cell.dateStr)"
@@ -716,18 +663,6 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <Plus class="h-3 w-3" />
             </button>
           </div>
-
-          <input
-            v-if="creatingDate === day.dateStr"
-            v-model="draftTitle"
-            type="text"
-            autofocus
-            placeholder="全天待办..."
-            class="mb-1 w-full rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink)] outline-none"
-            @keydown.enter.prevent="submitCreateOnDate(day.dateStr)"
-            @keydown.escape="creatingDate = null"
-            @blur="submitCreateOnDate(day.dateStr)"
-          />
 
           <div class="max-h-14 space-y-0.5 overflow-y-auto">
             <div
@@ -862,68 +797,6 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- Quick Timed Slot Composer Popover (Week View) -->
-    <div
-      v-if="slotComposer"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
-      :style="{ backgroundColor: 'var(--overlay-bg)' }"
-      @click.self="slotComposer = null"
-    >
-      <form
-        class="w-full max-w-xs space-y-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4 text-xs text-[var(--ink)] shadow-2xl"
-        @submit.prevent="submitSlotComposer"
-      >
-        <div class="flex items-center justify-between">
-          <span class="tabular-nums font-medium text-[var(--ink-secondary)]">
-            {{ slotComposer.dateStr }} · {{ formatMinHm(slotComposer.startMin) }}–{{ formatMinHm(slotComposer.endMin) }}
-          </span>
-          <button
-            type="button"
-            class="rounded-md p-0.5 text-[var(--ink-muted)] hover:bg-[var(--recessed)]"
-            @click="slotComposer = null"
-          >
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <input
-          v-model="slotComposer.title"
-          type="text"
-          autofocus
-          placeholder="输入待办或会议标题..."
-          class="w-full rounded-xl border border-[var(--accent)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] outline-none"
-        />
-
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-[11px]">
-            <button
-              type="button"
-              class="rounded-lg px-2.5 py-0.5 font-medium transition"
-              :class="slotComposer.kind === 'meeting' ? 'bg-[var(--surface)] text-[var(--accent-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
-              @click="slotComposer.kind = 'meeting'"
-            >
-              会议
-            </button>
-            <button
-              type="button"
-              class="rounded-lg px-2.5 py-0.5 font-medium transition"
-              :class="slotComposer.kind === 'task' ? 'bg-[var(--surface)] text-[var(--sage-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
-              @click="slotComposer.kind = 'task'"
-            >
-              任务
-            </button>
-          </div>
-
-          <button
-            type="submit"
-            class="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white transition hover:bg-[var(--accent-hover)]"
-          >
-            创建
-          </button>
-        </div>
-      </form>
     </div>
   </div>
 </template>

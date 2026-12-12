@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  create: [input: CreateTodoInput];
+  openCreate: [draft: Partial<CreateTodoInput>];
   toggleComplete: [id: string, completed: boolean];
   moveQuadrant: [id: string, quadrant: Quadrant];
   edit: [todo: Todo];
@@ -24,8 +24,6 @@ const emit = defineEmits<{
 }>();
 
 const showCompleted = ref(false);
-const activeInputQuadrant = ref<Quadrant | null>(null);
-const draftTitle = ref('');
 const dragOverQuadrant = ref<Quadrant | null>(null);
 
 const QUADRANTS: Array<{
@@ -107,27 +105,14 @@ function scheduleLabel(todo: Todo): string | null {
   return `${md} ${formatTimeHm(todo.schedule.start_at)}`;
 }
 
-function openQuickInput(q: Quadrant) {
-  activeInputQuadrant.value = q;
-  draftTitle.value = '';
-}
-
-function submitQuickCreate(q: Quadrant) {
-  const title = draftTitle.value.trim();
-  if (!title) {
-    activeInputQuadrant.value = null;
-    return;
-  }
+function openQuickCreate(q: Quadrant) {
   const flags = quadrantFlags(q);
-  emit('create', {
-    title,
+  emit('openCreate', {
     kind: 'task',
     important: flags.important,
     urgent: flags.urgent,
     schedule: { kind: 'none' },
   });
-  draftTitle.value = '';
-  activeInputQuadrant.value = null;
 }
 
 function onDragStart(e: DragEvent, todo: Todo) {
@@ -178,24 +163,11 @@ function onDrop(e: DragEvent, q: Quadrant) {
             type="button"
             class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
             title="新建待办"
-            @click="openQuickInput(q.key)"
+            @click="openQuickCreate(q.key)"
           >
             <Plus class="h-3.5 w-3.5" />
           </button>
         </header>
-
-        <div v-if="activeInputQuadrant === q.key" class="mb-2">
-          <input
-            v-model="draftTitle"
-            type="text"
-            autofocus
-            placeholder="输入标题后回车..."
-            class="w-full rounded-xl border border-[var(--accent)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] placeholder-[var(--ink-faint)] shadow-xs outline-none"
-            @keydown.enter.prevent="submitQuickCreate(q.key)"
-            @keydown.escape="activeInputQuadrant = null"
-            @blur="submitQuickCreate(q.key)"
-          />
-        </div>
 
         <ul class="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
           <li
@@ -252,9 +224,9 @@ function onDrop(e: DragEvent, q: Quadrant) {
           </li>
 
           <li
-            v-if="grouped[q.key].length === 0 && activeInputQuadrant !== q.key"
+            v-if="grouped[q.key].length === 0"
             class="flex h-full min-h-14 cursor-pointer items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] text-[11px] text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
-            @click="openQuickInput(q.key)"
+            @click="openQuickCreate(q.key)"
           >
             点击添加「{{ q.subtitle }}」
           </li>
