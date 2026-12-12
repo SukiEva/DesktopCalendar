@@ -1,6 +1,7 @@
 export interface ThemePreset {
   id: string;
   name: string;
+  nameEn: string;
   group: 'light' | 'dark';
   preview: {
     bg: string;
@@ -14,6 +15,7 @@ export interface ThemePreset {
 interface PaletteSeed {
   id: string;
   name: string;
+  nameEn: string;
   group: 'light' | 'dark';
   bgRgb: string;
   bgHex: string;
@@ -53,11 +55,24 @@ interface PaletteSeed {
   todayBg: string;
 }
 
+function alphaMix(color: string, floorPct = 0): string {
+  if (floorPct <= 0) {
+    return `color-mix(in srgb, ${color} calc(var(--bg-alpha, 0.94) * 100%), transparent)`;
+  }
+  const scale = 100 - floorPct;
+  return `color-mix(in srgb, ${color} calc(var(--bg-alpha, 0.94) * ${scale}% + ${floorPct}%), transparent)`;
+}
+
+function contrastBoost(baseColor: string, strongInk: string, strengthPct: number): string {
+  return `color-mix(in srgb, ${strongInk} calc((1 - var(--bg-alpha, 0.94)) * ${strengthPct}%), ${baseColor})`;
+}
+
 function makePreset(s: PaletteSeed): ThemePreset {
   const isDark = s.group === 'dark';
   return {
     id: s.id,
     name: s.name,
+    nameEn: s.nameEn,
     group: s.group,
     preview: {
       bg: s.bgHex,
@@ -68,39 +83,42 @@ function makePreset(s: PaletteSeed): ThemePreset {
     vars: {
       '--bg-rgb': s.bgRgb,
       '--surface': s.surface,
-      '--surface-soft': s.surfaceSoft,
+      '--surface-soft': alphaMix(s.surfaceSoft, 14),
       '--surface-subtle': s.surfaceSubtle,
-      '--surface-muted': s.surfaceMuted,
-      '--recessed': s.recessed,
+      '--surface-muted': alphaMix(s.surfaceMuted, 8),
+      '--recessed': alphaMix(s.recessed, 28),
       '--border': s.border,
       '--border-strong': s.borderStrong,
       '--border-grid': s.borderGrid,
       '--ink': s.ink,
       '--ink-strong': s.inkStrong,
-      '--ink-secondary': s.inkSecondary,
-      '--ink-muted': s.inkMuted,
-      '--ink-faint': s.inkFaint,
+      '--ink-secondary': contrastBoost(s.inkSecondary, s.inkStrong, 55),
+      '--ink-muted': contrastBoost(s.inkMuted, s.inkStrong, 75),
+      '--ink-faint': contrastBoost(s.inkFaint, s.inkStrong, 65),
       '--accent': s.accent,
       '--accent-hover': s.accentHover,
-      '--accent-ink': s.accentInk,
+      '--accent-ink': contrastBoost(s.accentInk, s.inkStrong, 20),
       '--accent-soft': s.accentSoft,
       '--accent-border': s.accentBorder,
       '--sage': s.sage,
-      '--sage-ink': s.sageInk,
+      '--sage-ink': contrastBoost(s.sageInk, s.inkStrong, 20),
       '--sage-soft': s.sageSoft,
       '--sage-border': s.sageBorder,
       '--ochre': s.ochre,
-      '--ochre-ink': s.ochreInk,
+      '--ochre-ink': contrastBoost(s.ochreInk, s.inkStrong, 20),
       '--ochre-soft': s.ochreSoft,
-      '--q1-bg': s.q1Bg,
+      '--q1-bg': alphaMix(s.q1Bg, 10),
       '--q1-border': s.q1Border,
-      '--q2-bg': s.q2Bg,
+      '--q2-bg': alphaMix(s.q2Bg, 10),
       '--q2-border': s.q2Border,
-      '--q3-bg': s.q3Bg,
+      '--q3-bg': alphaMix(s.q3Bg, 10),
       '--q3-border': s.q3Border,
-      '--q4-bg': s.q4Bg,
+      '--q4-bg': alphaMix(s.q4Bg, 10),
       '--q4-border': s.q4Border,
-      '--today-bg': s.todayBg,
+      '--today-bg': alphaMix(s.todayBg, 16),
+      '--glass-text-shadow': isDark
+        ? '0 1px 4px rgba(0, 0, 0, 0.72)'
+        : '0 1px 4px rgba(255, 255, 255, 0.72)',
       '--overlay-bg': isDark ? 'rgba(8, 9, 12, 0.64)' : 'rgba(24, 24, 27, 0.34)',
       '--shadow-window': isDark
         ? '0 20px 55px rgba(0, 0, 0, 0.52)'
@@ -116,6 +134,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'claude-light',
     name: 'Claude 暖白',
+    nameEn: 'Claude Warm',
     group: 'light',
     bgRgb: '247, 245, 240',
     bgHex: '#F7F5F0',
@@ -159,6 +178,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'codex-light',
     name: 'Codex 极简白',
+    nameEn: 'Codex Light',
     group: 'light',
     bgRgb: '247, 247, 248',
     bgHex: '#F7F7F8',
@@ -202,6 +222,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'github-light',
     name: 'GitHub 浅色',
+    nameEn: 'GitHub Light',
     group: 'light',
     bgRgb: '246, 248, 250',
     bgHex: '#F6F8FA',
@@ -245,6 +266,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'cursor-light',
     name: 'Cursor 浅色',
+    nameEn: 'Cursor Light',
     group: 'light',
     bgRgb: '245, 246, 250',
     bgHex: '#F5F6FA',
@@ -288,6 +310,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'linear-light',
     name: 'Linear 浅色',
+    nameEn: 'Linear Light',
     group: 'light',
     bgRgb: '247, 248, 250',
     bgHex: '#F7F8FA',
@@ -331,6 +354,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'gemini-light',
     name: 'Gemini 浅色',
+    nameEn: 'Gemini Light',
     group: 'light',
     bgRgb: '240, 244, 249',
     bgHex: '#F0F4F9',
@@ -376,6 +400,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'claude-dark',
     name: 'Claude 暖黑',
+    nameEn: 'Claude Dark',
     group: 'dark',
     bgRgb: '30, 29, 26',
     bgHex: '#1E1D1A',
@@ -419,6 +444,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'codex-dark',
     name: 'Codex 深邃黑',
+    nameEn: 'Codex Dark',
     group: 'dark',
     bgRgb: '17, 17, 19',
     bgHex: '#111113',
@@ -462,6 +488,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'github-dark',
     name: 'GitHub 深色',
+    nameEn: 'GitHub Dark',
     group: 'dark',
     bgRgb: '13, 17, 23',
     bgHex: '#0D1117',
@@ -505,6 +532,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'cursor-dark',
     name: 'Cursor 深色',
+    nameEn: 'Cursor Dark',
     group: 'dark',
     bgRgb: '18, 19, 24',
     bgHex: '#121318',
@@ -548,6 +576,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'linear-dark',
     name: 'Linear 深色',
+    nameEn: 'Linear Dark',
     group: 'dark',
     bgRgb: '15, 16, 20',
     bgHex: '#0F1014',
@@ -591,6 +620,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'vercel-dark',
     name: 'Vercel 暗夜',
+    nameEn: 'Vercel Dark',
     group: 'dark',
     bgRgb: '10, 10, 10',
     bgHex: '#0A0A0A',
@@ -634,6 +664,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'windsurf-dark',
     name: 'Windsurf 深青',
+    nameEn: 'Windsurf Teal',
     group: 'dark',
     bgRgb: '12, 22, 25',
     bgHex: '#0C1619',
@@ -677,6 +708,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'gemini-dark',
     name: 'Gemini 深色',
+    nameEn: 'Gemini Dark',
     group: 'dark',
     bgRgb: '19, 19, 20',
     bgHex: '#131314',
@@ -720,6 +752,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   makePreset({
     id: 'raycast-dark',
     name: 'Raycast 暗红',
+    nameEn: 'Raycast Dark',
     group: 'dark',
     bgRgb: '20, 20, 23',
     bgHex: '#141417',
@@ -762,6 +795,10 @@ export const THEME_PRESETS: ThemePreset[] = [
 
 export const LIGHT_THEME_PRESETS: ThemePreset[] = THEME_PRESETS.filter((t) => t.group === 'light');
 export const DARK_THEME_PRESETS: ThemePreset[] = THEME_PRESETS.filter((t) => t.group === 'dark');
+
+export function getThemePresetName(preset: ThemePreset, locale: 'zh-CN' | 'en-US'): string {
+  return locale === 'en-US' ? preset.nameEn : preset.name;
+}
 
 export function resolveAppearance(mode: 'light' | 'dark' | 'system'): 'light' | 'dark' {
   if (mode === 'system') {

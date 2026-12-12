@@ -4,6 +4,7 @@ import {
   formatLocalDate,
   type AppSettings,
   type CreateTodoInput,
+  type Locale,
   type SourceType,
   type SourceView,
   type ThemeMode,
@@ -76,6 +77,7 @@ let previewSettings: AppSettings = {
     theme_mode: 'light',
     light_theme: 'claude-light',
     dark_theme: 'claude-dark',
+    locale: 'zh-CN',
   },
   reminders: {
     default_meeting_minutes: 10,
@@ -123,6 +125,7 @@ function createSeedPreviewTodos(): Todo[] {
       completed_at: null,
       source_id: null,
       external_id: null,
+      sort_order: 1,
       created_at: now - 3600,
       updated_at: now - 3600,
     },
@@ -143,6 +146,7 @@ function createSeedPreviewTodos(): Todo[] {
       completed_at: null,
       source_id: null,
       external_id: null,
+      sort_order: 2,
       created_at: now - 1800,
       updated_at: now - 1800,
     },
@@ -159,6 +163,7 @@ function createSeedPreviewTodos(): Todo[] {
       completed_at: null,
       source_id: null,
       external_id: null,
+      sort_order: 3,
       created_at: now - 900,
       updated_at: now - 900,
     },
@@ -175,6 +180,7 @@ function createSeedPreviewTodos(): Todo[] {
       completed_at: null,
       source_id: null,
       external_id: null,
+      sort_order: 4,
       created_at: now - 300,
       updated_at: now - 300,
     },
@@ -211,6 +217,7 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
     completed_at: null,
     source_id: null,
     external_id: null,
+    sort_order: 0,
     created_at: now,
     updated_at: now,
   };
@@ -272,6 +279,17 @@ export async function deleteTodo(id: string): Promise<void> {
   previewTodos = previewTodos.filter((t) => t.id !== id);
 }
 
+export async function reorderTodos(orderedIds: string[]): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('reorder_todos', { orderedIds });
+    return;
+  }
+  const orderMap = new Map(orderedIds.map((id, idx) => [id, idx + 1]));
+  previewTodos = previewTodos.map((t) =>
+    orderMap.has(t.id) ? { ...t, sort_order: orderMap.get(t.id)! } : t,
+  );
+}
+
 export async function getSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>('get_settings');
@@ -308,10 +326,11 @@ export interface WindowLayoutPatch {
   left_collapsed?: boolean;
   right_collapsed?: boolean;
   left_tab?: 'quadrant' | 'list';
-  calendar_view?: 'month' | 'week';
+  calendar_view?: 'month' | 'week' | 'day';
   theme_mode?: ThemeMode;
   light_theme?: string;
   dark_theme?: string;
+  locale?: Locale;
 }
 
 export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> {

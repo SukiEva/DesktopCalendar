@@ -3,6 +3,7 @@ export type Quadrant = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 export type RemindMinutes = 0 | 5 | 10 | 15 | 30 | 60;
 export type WindowMode = 'desktop' | 'floating';
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type Locale = 'zh-CN' | 'en-US';
 export type SourceType = 'ics' | 'http_pull' | 'local_push';
 
 export type Schedule =
@@ -23,6 +24,7 @@ export interface Todo {
   completed_at: number | null;
   source_id: string | null;
   external_id: string | null;
+  sort_order: number;
   created_at: number;
   updated_at: number;
 }
@@ -73,10 +75,11 @@ export interface WindowSettings {
   left_collapsed: boolean;
   right_collapsed: boolean;
   left_tab: 'quadrant' | 'list';
-  calendar_view: 'month' | 'week';
+  calendar_view: 'month' | 'week' | 'day';
   theme_mode: ThemeMode;
   light_theme: string;
   dark_theme: string;
+  locale: Locale;
 }
 
 export interface ReminderSettings {
@@ -145,4 +148,11 @@ export function formatLocalDate(date: Date): string {
 export function formatTimeHm(unixSec: number): string {
   const d = new Date(unixSec * 1000);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function sourceShowsInTodos(src: Pick<SourceView, 'source_type' | 'config_json'>): boolean {
+  if (typeof src.config_json?.show_in_todos === 'boolean') {
+    return src.config_json.show_in_todos;
+  }
+  return src.source_type !== 'ics';
 }
