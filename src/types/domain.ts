@@ -2,7 +2,7 @@ export type TodoKind = 'task' | 'meeting';
 export type Quadrant = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 export type RemindMinutes = 0 | 5 | 10 | 15 | 30 | 60;
 export type WindowMode = 'desktop' | 'floating';
-export type ThemeMode = string;
+export type ThemeMode = 'light' | 'dark' | 'system';
 export type SourceType = 'ics' | 'http_pull' | 'local_push';
 
 export type Schedule =
@@ -74,7 +74,9 @@ export interface WindowSettings {
   right_collapsed: boolean;
   left_tab: 'quadrant' | 'list';
   calendar_view: 'month' | 'week';
-  theme: ThemeMode;
+  theme_mode: ThemeMode;
+  light_theme: string;
+  dark_theme: string;
 }
 
 export interface ReminderSettings {

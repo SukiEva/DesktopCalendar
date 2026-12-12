@@ -73,7 +73,9 @@ let previewSettings: AppSettings = {
     right_collapsed: false,
     left_tab: 'quadrant',
     calendar_view: 'month',
-    theme: 'claude-light',
+    theme_mode: 'light',
+    light_theme: 'claude-light',
+    dark_theme: 'claude-dark',
   },
   reminders: {
     default_meeting_minutes: 10,
@@ -307,7 +309,9 @@ export interface WindowLayoutPatch {
   right_collapsed?: boolean;
   left_tab?: 'quadrant' | 'list';
   calendar_view?: 'month' | 'week';
-  theme?: ThemeMode;
+  theme_mode?: ThemeMode;
+  light_theme?: string;
+  dark_theme?: string;
 }
 
 export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> {

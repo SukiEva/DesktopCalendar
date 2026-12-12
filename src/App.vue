@@ -13,6 +13,7 @@ import {
   PanelRightOpen,
   Pin,
   PinOff,
+  RefreshCw,
   Settings,
   Sun,
   Unlock,
@@ -39,6 +40,7 @@ import {
 } from '@/api/tauri';
 import {
   applyThemePreset,
+  resolveAppearance,
   resolveThemePreset,
 } from '@/themes/presets';
 import {
@@ -53,12 +55,15 @@ import {
 } from '@/types/domain';
 
 const todos = ref<Todo[]>([]);
+const refreshing = ref(false);
 const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week'>('month');
 const windowMode = ref<WindowMode>('desktop');
-const theme = ref<ThemeMode>('claude-light');
+const themeMode = ref<ThemeMode>('light');
+const lightTheme = ref('claude-light');
+const darkTheme = ref('claude-dark');
 const locked = ref(false);
 const opacity = ref(0.94);
 const leftCollapsed = ref(false);
@@ -70,13 +75,13 @@ let unlistenWindowMode: (() => void) | null = null;
 let unlistenOpenSettings: (() => void) | null = null;
 let mediaQuery: MediaQueryList | null = null;
 
-function applyThemeToDom(mode: ThemeMode) {
-  applyThemePreset(mode);
+function applyCurrentTheme() {
+  applyThemePreset(themeMode.value, lightTheme.value, darkTheme.value);
 }
 
 function handleSystemThemeChange() {
-  if (theme.value === 'system') {
-    applyThemeToDom('system');
+  if (themeMode.value === 'system') {
+    applyCurrentTheme();
   }
 }
 
@@ -84,11 +89,26 @@ async function refreshTodos() {
   todos.value = await listTodos(true);
 }
 
+async function handleManualRefresh() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try {
+    await Promise.all([
+      refreshTodos(),
+      new Promise((resolve) => window.setTimeout(resolve, 260)),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
 onMounted(async () => {
   const settings = await getSettings();
   windowMode.value = settings.window.mode;
-  theme.value = settings.window.theme ?? 'claude-light';
-  applyThemeToDom(theme.value);
+  themeMode.value = settings.window.theme_mode ?? 'light';
+  lightTheme.value = settings.window.light_theme ?? 'claude-light';
+  darkTheme.value = settings.window.dark_theme ?? 'claude-dark';
+  applyCurrentTheme();
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', handleSystemThemeChange);
@@ -118,28 +138,45 @@ onUnmounted(() => {
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
 });
 
-function selectTheme(next: ThemeMode) {
-  theme.value = next;
-  applyThemeToDom(next);
-  void saveWindowLayout({ theme: next });
+function selectThemeMode(next: ThemeMode) {
+  themeMode.value = next;
+  applyCurrentTheme();
+  void saveWindowLayout({ theme_mode: next });
 }
 
-function cycleTheme() {
-  const active = resolveThemePreset(theme.value);
-  if (theme.value === 'github-light') return selectTheme('github-dark');
-  if (theme.value === 'github-dark') return selectTheme('github-light');
-  if (theme.value === 'ayu-light') return selectTheme('ayu-mirage');
-  if (theme.value === 'ayu-mirage') return selectTheme('ayu-dark');
-  if (theme.value === 'ayu-dark') return selectTheme('ayu-light');
-  if (theme.value === 'catppuccin-latte') return selectTheme('catppuccin-mocha');
-  if (theme.value === 'catppuccin-mocha') return selectTheme('catppuccin-latte');
-  selectTheme(active.group === 'light' ? 'claude-dark' : 'claude-light');
+function selectLightTheme(id: string) {
+  lightTheme.value = id;
+  if (resolveAppearance(themeMode.value) !== 'light') {
+    themeMode.value = 'light';
+  }
+  applyCurrentTheme();
+  void saveWindowLayout({ light_theme: id, theme_mode: themeMode.value });
 }
 
-function themeLabel(t: ThemeMode): string {
-  if (t === 'system') return '主题：跟随系统（点击切换深浅）';
-  const preset = resolveThemePreset(t);
-  return `主题：${preset.name}（点击切换深浅，更多主题见设置）`;
+function selectDarkTheme(id: string) {
+  darkTheme.value = id;
+  if (resolveAppearance(themeMode.value) !== 'dark') {
+    themeMode.value = 'dark';
+  }
+  applyCurrentTheme();
+  void saveWindowLayout({ dark_theme: id, theme_mode: themeMode.value });
+}
+
+function toggleLightDark() {
+  const current = resolveAppearance(themeMode.value);
+  selectThemeMode(current === 'light' ? 'dark' : 'light');
+}
+
+function themeButtonTitle(): string {
+  const active = resolveThemePreset(themeMode.value, lightTheme.value, darkTheme.value);
+  const modeText =
+    themeMode.value === 'system'
+      ? '跟随系统'
+      : themeMode.value === 'light'
+        ? '浅色'
+        : '深色';
+  const nextText = active.group === 'light' ? '深色' : '浅色';
+  return `${modeText} · ${active.name}，点击切换${nextText}`;
 }
 
 async function handleCreate(input: CreateTodoInput) {
@@ -320,14 +357,21 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
-          :title="themeLabel(theme)"
-          @click="cycleTheme"
+          title="刷新待办数据"
+          :disabled="refreshing"
+          @click="handleManualRefresh"
         >
-          <Monitor v-if="theme === 'system'" class="h-3.5 w-3.5 text-[var(--accent)]" />
-          <Sun
-            v-else-if="resolveThemePreset(theme).group === 'light'"
-            class="h-3.5 w-3.5 text-[var(--accent)]"
-          />
+          <RefreshCw class="h-3.5 w-3.5" :class="refreshing ? 'animate-spin text-[var(--accent)]' : ''" />
+        </button>
+
+        <button
+          type="button"
+          class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+          :title="themeButtonTitle()"
+          @click="toggleLightDark"
+        >
+          <Monitor v-if="themeMode === 'system'" class="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Sun v-else-if="themeMode === 'light'" class="h-3.5 w-3.5 text-[var(--accent)]" />
           <Moon v-else class="h-3.5 w-3.5 text-[var(--accent)]" />
         </button>
 
@@ -450,10 +494,14 @@ function toggleRightCollapse() {
 
     <SourcesModal
       :open="sourcesOpen"
-      :theme="theme"
+      :theme-mode="themeMode"
+      :light-theme="lightTheme"
+      :dark-theme="darkTheme"
       @close="sourcesOpen = false"
       @synced="refreshTodos"
-      @update:theme="selectTheme"
+      @update:theme-mode="selectThemeMode"
+      @update:light-theme="selectLightTheme"
+      @update:dark-theme="selectDarkTheme"
     />
   </div>
 </template>

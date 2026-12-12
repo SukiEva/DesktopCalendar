@@ -5,15 +5,18 @@ import {
   Check,
   Copy,
   Globe,
+  Monitor,
+  Moon,
   Palette,
   Plus,
   RefreshCw,
+  Sun,
   Terminal,
   Trash2,
   X,
 } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
-import { THEME_PRESETS } from '@/themes/presets';
+import { DARK_THEME_PRESETS, LIGHT_THEME_PRESETS } from '@/themes/presets';
 import {
   createSource,
   deleteSource,
@@ -28,13 +31,17 @@ import type { AppSettings, RemindMinutes, SourceType, SourceView, ThemeMode } fr
 
 const props = defineProps<{
   open: boolean;
-  theme: ThemeMode;
+  themeMode: ThemeMode;
+  lightTheme: string;
+  darkTheme: string;
 }>();
 
 const emit = defineEmits<{
   close: [];
   synced: [];
-  'update:theme': [theme: ThemeMode];
+  'update:themeMode': [mode: ThemeMode];
+  'update:lightTheme': [id: string];
+  'update:darkTheme': [id: string];
 }>();
 
 type SettingsTab = 'appearance' | 'reminders' | 'sources' | 'push';
@@ -124,8 +131,19 @@ watch(
 
 async function persistSettings(successMsg = '设置已保存') {
   if (!settings.value) return;
+  settings.value.window.theme_mode = props.themeMode;
+  settings.value.window.light_theme = props.lightTheme;
+  settings.value.window.dark_theme = props.darkTheme;
   settings.value = await updateSettings(settings.value);
   showToast(successMsg);
+}
+
+function selectedLightName(): string {
+  return LIGHT_THEME_PRESETS.find((t) => t.id === props.lightTheme)?.name ?? '';
+}
+
+function selectedDarkName(): string {
+  return DARK_THEME_PRESETS.find((t) => t.id === props.darkTheme)?.name ?? '';
 }
 
 async function toggleAutostart() {
@@ -328,41 +346,83 @@ function currentNavMeta() {
 
         <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-xs">
           <!-- Tab 1: Appearance & General -->
-          <div v-if="activeTab === 'appearance' && settings" class="space-y-5">
-            <section class="space-y-2.5">
+          <div v-if="activeTab === 'appearance' && settings" class="space-y-4">
+            <!-- Appearance Mode Selector -->
+            <section class="space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-[11px] font-semibold text-[var(--ink-secondary)]">
-                  配色风格（{{ THEME_PRESETS.length }} 套预设）
+                <span class="flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  <span>外观模式</span>
+                  <InfoTooltip text="浅色与深色可分别指定喜欢的配色主题；顶部栏深浅切换或跟随系统时，会自动在你选定的浅色与深色主题之间切换。" />
                 </span>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 rounded-xl bg-[var(--recessed)] p-1">
                 <button
                   type="button"
-                  class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
+                  class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition"
                   :class="
-                    theme === 'system'
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                    themeMode === 'light'
+                      ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
                   "
-                  @click="emit('update:theme', 'system')"
+                  @click="emit('update:themeMode', 'light')"
                 >
-                  跟随系统
+                  <Sun class="h-3.5 w-3.5" :class="themeMode === 'light' ? 'text-[var(--accent)]' : ''" />
+                  <span>浅色</span>
                 </button>
+                <button
+                  type="button"
+                  class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition"
+                  :class="
+                    themeMode === 'dark'
+                      ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                  "
+                  @click="emit('update:themeMode', 'dark')"
+                >
+                  <Moon class="h-3.5 w-3.5" :class="themeMode === 'dark' ? 'text-[var(--accent)]' : ''" />
+                  <span>深色</span>
+                </button>
+                <button
+                  type="button"
+                  class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition"
+                  :class="
+                    themeMode === 'system'
+                      ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                  "
+                  @click="emit('update:themeMode', 'system')"
+                >
+                  <Monitor class="h-3.5 w-3.5" :class="themeMode === 'system' ? 'text-[var(--accent)]' : ''" />
+                  <span>跟随系统</span>
+                </button>
+              </div>
+            </section>
+
+            <!-- Light Theme Presets -->
+            <section class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  <Sun class="h-3 w-3 text-[var(--accent)]" />
+                  <span>浅色主题</span>
+                </span>
+                <span class="text-[11px] text-[var(--ink-muted)]">{{ selectedLightName() }}</span>
               </div>
 
               <div class="grid grid-cols-3 gap-2">
                 <button
-                  v-for="preset in THEME_PRESETS"
+                  v-for="preset in LIGHT_THEME_PRESETS"
                   :key="preset.id"
                   type="button"
                   class="flex flex-col gap-1.5 rounded-xl border p-2 text-left transition"
                   :class="
-                    theme === preset.id
+                    lightTheme === preset.id
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
                       : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
                   "
-                  @click="emit('update:theme', preset.id)"
+                  @click="emit('update:lightTheme', preset.id)"
                 >
                   <div
-                    class="flex h-10 w-full overflow-hidden rounded-lg border border-black/10 p-1.5"
+                    class="flex h-9 w-full overflow-hidden rounded-lg border border-black/10 p-1.5"
                     :style="{ backgroundColor: preset.preview.bg }"
                   >
                     <div class="mr-1.5 flex w-1/2 flex-col gap-1">
@@ -390,9 +450,71 @@ function currentNavMeta() {
                     <span class="truncate text-[11px] font-medium text-[var(--ink-strong)]">
                       {{ preset.name }}
                     </span>
-                    <span class="shrink-0 text-[9px] text-[var(--ink-muted)]">
-                      {{ preset.group === 'light' ? '浅' : '深' }}
+                    <Check
+                      v-if="lightTheme === preset.id"
+                      class="h-3 w-3 shrink-0 text-[var(--accent)]"
+                    />
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            <!-- Dark Theme Presets -->
+            <section class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  <Moon class="h-3 w-3 text-[var(--accent)]" />
+                  <span>深色主题</span>
+                </span>
+                <span class="text-[11px] text-[var(--ink-muted)]">{{ selectedDarkName() }}</span>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="preset in DARK_THEME_PRESETS"
+                  :key="preset.id"
+                  type="button"
+                  class="flex flex-col gap-1.5 rounded-xl border p-2 text-left transition"
+                  :class="
+                    darkTheme === preset.id
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                  "
+                  @click="emit('update:darkTheme', preset.id)"
+                >
+                  <div
+                    class="flex h-9 w-full overflow-hidden rounded-lg border border-white/10 p-1.5"
+                    :style="{ backgroundColor: preset.preview.bg }"
+                  >
+                    <div class="mr-1.5 flex w-1/2 flex-col gap-1">
+                      <div
+                        class="h-1.5 w-7 rounded-full"
+                        :style="{ backgroundColor: preset.preview.accent }"
+                      />
+                      <div
+                        class="flex-1 rounded"
+                        :style="{ backgroundColor: preset.preview.card }"
+                      />
+                    </div>
+                    <div class="flex flex-1 flex-col gap-1">
+                      <div
+                        class="h-1.5 w-5 rounded-full"
+                        :style="{ backgroundColor: preset.preview.secondary }"
+                      />
+                      <div
+                        class="flex-1 rounded"
+                        :style="{ backgroundColor: preset.preview.card }"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="truncate text-[11px] font-medium text-[var(--ink-strong)]">
+                      {{ preset.name }}
                     </span>
+                    <Check
+                      v-if="darkTheme === preset.id"
+                      class="h-3 w-3 shrink-0 text-[var(--accent)]"
+                    />
                   </div>
                 </button>
               </div>

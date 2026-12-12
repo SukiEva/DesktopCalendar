@@ -130,9 +130,9 @@ function onDrop(e: DragEvent, q: Quadrant) {
 
 <template>
   <div class="flex h-full flex-col gap-2.5">
-    <div class="flex items-center justify-between px-1 text-[11px] text-[var(--ink-muted)]">
-      <span>点击象限快速新建 · 拖拽调整象限或排期</span>
-      <label class="flex cursor-pointer items-center gap-1.5 hover:text-[var(--ink)]">
+    <div class="flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--ink-muted)]">
+      <span class="min-w-0 truncate">点击象限快速新建 · 拖拽调整象限或排期</span>
+      <label class="flex shrink-0 cursor-pointer items-center gap-1.5 hover:text-[var(--ink)]">
         <input v-model="showCompleted" type="checkbox" class="accent-[var(--accent)]" />
         <span>显示已完成</span>
       </label>
@@ -142,7 +142,7 @@ function onDrop(e: DragEvent, q: Quadrant) {
       <section
         v-for="q in QUADRANTS"
         :key="q.key"
-        class="flex min-h-0 flex-col rounded-2xl border p-3 transition"
+        class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border p-3 transition"
         :class="[
           q.cardClass,
           dragOverQuadrant === q.key ? 'ring-2 ring-[var(--accent)]' : '',
@@ -169,12 +169,12 @@ function onDrop(e: DragEvent, q: Quadrant) {
           </button>
         </header>
 
-        <ul class="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+        <ul class="min-h-0 flex-1 space-y-1.5 overflow-x-hidden overflow-y-auto pr-0.5">
           <li
             v-for="todo in grouped[q.key]"
             :key="todo.id"
             draggable="true"
-            class="group flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
+            class="group flex min-w-0 items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
             @dragstart="onDragStart($event, todo)"
           >
             <button
@@ -190,37 +190,39 @@ function onDrop(e: DragEvent, q: Quadrant) {
               <Check v-if="todo.completed_at" class="h-2.5 w-2.5 stroke-[3]" />
             </button>
 
-            <div class="min-w-0 flex-1 cursor-pointer" @click="emit('edit', todo)">
+            <div class="min-w-0 flex-1 cursor-pointer" :title="todo.title" @click="emit('edit', todo)">
               <div
-                class="flex items-center gap-1 break-words leading-snug"
+                class="flex min-w-0 items-start gap-1 leading-snug"
                 :class="todo.completed_at ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'"
               >
-                <Video v-if="todo.kind === 'meeting'" class="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                <span>{{ todo.title }}</span>
+                <Video v-if="todo.kind === 'meeting'" class="mt-0.5 h-3 w-3 shrink-0 text-[var(--accent)]" />
+                <span class="min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere]">{{ todo.title }}</span>
               </div>
-              <div v-if="scheduleLabel(todo)" class="tabular-nums mt-0.5 text-[10px] text-[var(--ink-muted)]">
+              <div v-if="scheduleLabel(todo)" class="tabular-nums mt-0.5 truncate text-[10px] text-[var(--ink-muted)]">
                 {{ scheduleLabel(todo) }}
               </div>
             </div>
 
-            <button
-              v-if="todo.link"
-              type="button"
-              class="rounded-md p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
-              :title="`打开链接：${todo.link}`"
-              @click.stop="openExternalUrl(todo.link)"
-            >
-              <ExternalLink class="h-3.5 w-3.5" />
-            </button>
+            <div class="flex shrink-0 items-center gap-0.5">
+              <button
+                v-if="todo.link"
+                type="button"
+                class="rounded-md p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
+                :title="`打开链接：${todo.link}`"
+                @click.stop="openExternalUrl(todo.link)"
+              >
+                <ExternalLink class="h-3.5 w-3.5" />
+              </button>
 
-            <button
-              type="button"
-              class="opacity-0 rounded-md p-0.5 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:opacity-100"
-              title="删除"
-              @click="emit('delete', todo.id)"
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-            </button>
+              <button
+                type="button"
+                class="hidden rounded-md p-0.5 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:flex"
+                title="删除"
+                @click="emit('delete', todo.id)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
           </li>
 
           <li

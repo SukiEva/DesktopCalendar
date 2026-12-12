@@ -172,7 +172,16 @@ pub struct WindowLayoutPatch {
     pub right_collapsed: Option<bool>,
     pub left_tab: Option<String>,
     pub calendar_view: Option<String>,
-    pub theme: Option<String>,
+    pub theme_mode: Option<String>,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+}
+
+fn is_valid_theme_id(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 32
+        && v.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 #[tauri::command]
@@ -196,12 +205,19 @@ pub fn save_window_layout(
     if let Some(v) = patch.calendar_view {
         settings.window.calendar_view = v;
     }
-    if let Some(v) = patch.theme {
-        let valid = !v.is_empty()
-            && v.len() <= 32
-            && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if valid {
-            settings.window.theme = v;
+    if let Some(v) = patch.theme_mode {
+        if matches!(v.as_str(), "light" | "dark" | "system") {
+            settings.window.theme_mode = v;
+        }
+    }
+    if let Some(v) = patch.light_theme {
+        if is_valid_theme_id(&v) {
+            settings.window.light_theme = v;
+        }
+    }
+    if let Some(v) = patch.dark_theme {
+        if is_valid_theme_id(&v) {
+            settings.window.dark_theme = v;
         }
     }
     db.save_settings(&settings).map_err(ApiError::from)?;

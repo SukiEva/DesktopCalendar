@@ -153,7 +153,7 @@ function scheduleBadge(todo: Todo): string | null {
               @click="emit('toggleComplete', todo.id, true)"
             />
             <span
-              class="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+              class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
               :class="quadrantBadgeClass(deriveQuadrant(todo))"
             >
               {{ deriveQuadrant(todo) }}
@@ -161,17 +161,18 @@ function scheduleBadge(todo: Todo): string | null {
             <Video v-if="todo.kind === 'meeting'" class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             <span
               class="min-w-0 flex-1 cursor-pointer truncate text-[var(--ink)]"
+              :title="todo.title"
               @click="emit('edit', todo)"
             >
               {{ todo.title }}
             </span>
-            <span v-if="scheduleBadge(todo)" class="tabular-nums text-[10px] text-[var(--ink-muted)]">
+            <span v-if="scheduleBadge(todo)" class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]">
               {{ scheduleBadge(todo) }}
             </span>
             <button
               v-if="todo.link"
               type="button"
-              class="rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
+              class="shrink-0 rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
               :title="`打开链接：${todo.link}`"
               @click.stop="openExternalUrl(todo.link)"
             >
@@ -179,7 +180,7 @@ function scheduleBadge(todo: Todo): string | null {
             </button>
             <button
               type="button"
-              class="opacity-0 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:opacity-100"
+              class="hidden shrink-0 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:flex"
               @click="emit('delete', todo.id)"
             >
               <Trash2 class="h-3.5 w-3.5" />

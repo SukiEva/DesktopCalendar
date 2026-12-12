@@ -185,6 +185,16 @@ const monthWeeks = computed(() => {
   return weeks;
 });
 
+function reservedLanesForColumn(spans: SpanBar[], colIdx: number): number {
+  let maxLane = 0;
+  for (const bar of spans) {
+    if (colIdx >= bar.colStart && colIdx < bar.colStart + bar.colSpan) {
+      maxLane = Math.max(maxLane, bar.lane + 1);
+    }
+  }
+  return maxLane;
+}
+
 function singleDayTodosOnDate(dateStr: string): Todo[] {
   return props.todos
     .filter((t) => {
@@ -509,9 +519,9 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         <div v-for="week in monthWeeks" :key="week.key" class="relative grid min-h-0 grid-cols-7 gap-1.5">
           <!-- Day Cells -->
           <div
-            v-for="cell in week.days"
+            v-for="(cell, colIdx) in week.days"
             :key="cell.dateStr"
-            class="group flex min-h-0 flex-col rounded-xl border p-1.5 transition"
+            class="group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border p-1.5 transition"
             :class="[
               cell.inMonth
                 ? 'border-[var(--border)] bg-[var(--surface-soft)]'
@@ -523,7 +533,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             @dragleave="dragOverKey = null"
             @drop.prevent="onDropDate($event, cell.dateStr)"
           >
-            <div class="mb-0.5 flex items-center justify-between">
+            <div class="mb-0.5 flex shrink-0 items-center justify-between">
               <span
                 class="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium"
                 :class="
@@ -546,19 +556,20 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               </button>
             </div>
 
-            <!-- Reserve vertical space for multi-day spanning bars in this week -->
+            <!-- Reserve vertical space only for multi-day bars actually covering this day -->
             <div
-              v-if="week.laneCount > 0"
+              v-if="reservedLanesForColumn(week.spans, colIdx) > 0"
               class="shrink-0"
-              :style="{ height: `${week.laneCount * 20}px` }"
+              :style="{ height: `${reservedLanesForColumn(week.spans, colIdx) * 20}px` }"
             />
 
-            <div class="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+            <div class="no-scrollbar min-h-0 min-w-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto">
               <div
                 v-for="todo in singleDayTodosOnDate(cell.dateStr)"
                 :key="todo.id"
                 draggable="true"
-                class="flex cursor-pointer items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium transition"
+                :title="todo.schedule.kind === 'timed' ? `${formatTimeHm(todo.schedule.start_at)} ${todo.title}` : todo.title"
+                class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium transition"
                 :class="
                   todo.completed_at
                     ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
@@ -570,14 +581,11 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 @click="emit('edit', todo)"
               >
                 <Video v-if="todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
-                <span v-if="todo.schedule.kind === 'timed'" class="tabular-nums shrink-0 opacity-80">
-                  {{ formatTimeHm(todo.schedule.start_at) }}
-                </span>
                 <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
                 <button
                   v-if="todo.link"
                   type="button"
-                  class="shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                  class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
                   :title="`打开链接：${todo.link}`"
                   @click.stop="openExternalUrl(todo.link)"
                 >
@@ -596,7 +604,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="bar in week.spans"
               :key="`${week.key}-${bar.todo.id}`"
               draggable="true"
-              class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center truncate px-2 text-[10px] font-medium transition"
+              :title="bar.todo.title"
+              class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-[10px] font-medium transition"
               :class="[
                 bar.todo.completed_at
                   ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
@@ -616,7 +625,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <button
                 v-if="bar.todo.link"
                 type="button"
-                class="ml-1 shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
                 :title="`打开链接：${bar.todo.link}`"
                 @click.stop="openExternalUrl(bar.todo.link)"
               >
@@ -638,7 +647,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         <div
           v-for="day in weekDays"
           :key="day.dateStr"
-          class="flex min-w-0 flex-col border-r border-[var(--border)] p-1.5 last:border-r-0"
+          class="group flex min-w-0 flex-col overflow-hidden border-r border-[var(--border)] p-1 last:border-r-0"
           :class="[
             day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
             dragOverKey === `allday-${day.dateStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
@@ -647,16 +656,17 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           @dragleave="dragOverKey = null"
           @drop.prevent="onDropDate($event, day.dateStr)"
         >
-          <div class="mb-1 flex items-center justify-between">
-            <span
-              class="tabular-nums text-[11px] font-semibold"
+          <div class="mb-1 flex items-start justify-between gap-0.5">
+            <div
+              class="min-w-0 leading-tight"
               :class="day.dateStr === todayStr ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'"
             >
-              {{ day.weekday }} {{ day.dayNum }}
-            </span>
+              <div class="text-[10px] font-medium opacity-80">{{ day.weekday }}</div>
+              <div class="tabular-nums text-[11px] font-semibold">{{ day.dayNum }}</div>
+            </div>
             <button
               type="button"
-              class="rounded-md p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+              class="shrink-0 rounded-md p-0.5 text-[var(--ink-muted)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
               title="新建全天待办"
               @click="openCreateOnDate(day.dateStr)"
             >
@@ -664,12 +674,13 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             </button>
           </div>
 
-          <div class="max-h-14 space-y-0.5 overflow-y-auto">
+          <div class="no-scrollbar max-h-14 space-y-0.5 overflow-x-hidden overflow-y-auto">
             <div
               v-for="todo in allDayTodosOnDate(day.dateStr)"
               :key="todo.id"
               draggable="true"
-              class="flex cursor-pointer items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+              :title="todo.title"
+              class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium"
               :class="
                 todo.completed_at
                   ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
@@ -682,7 +693,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <button
                 v-if="todo.link"
                 type="button"
-                class="shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
                 :title="`打开链接：${todo.link}`"
                 @click.stop="openExternalUrl(todo.link)"
               >
@@ -760,7 +771,8 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               :key="item.todo.id"
               data-todo-block="true"
               draggable="true"
-              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1.5 py-1 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
+              :title="item.todo.schedule.kind === 'timed' ? `${formatTimeHm(item.todo.schedule.start_at)} ${item.todo.title}` : item.todo.title"
+              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1 py-0.5 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
               :class="
                 item.todo.completed_at
                   ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
@@ -777,15 +789,15 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, item.todo)"
               @click.stop="emit('edit', item.todo)"
             >
-              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex items-center justify-between gap-1 text-[9px] opacity-85">
-                <span class="flex items-center gap-0.5">
+              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex min-w-0 items-center justify-between gap-0.5 text-[9px] tracking-tighter opacity-85">
+                <span class="flex shrink-0 items-center gap-0.5">
                   <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                   <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
                 </span>
                 <button
                   v-if="item.todo.link"
                   type="button"
-                  class="shrink-0 rounded p-0.5 hover:bg-black/10"
+                  class="shrink-0 rounded p-0 opacity-80 hover:opacity-100"
                   :title="`打开链接：${item.todo.link}`"
                   @click.stop="openExternalUrl(item.todo.link)"
                 >
