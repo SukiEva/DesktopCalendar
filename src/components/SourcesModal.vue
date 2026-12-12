@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import InfoTooltip from '@/components/InfoTooltip.vue';
 import {
   createSource,
   deleteSource,
@@ -73,8 +74,8 @@ const NAV_ITEMS: Array<{
   {
     id: 'sources',
     label: '外部来源',
-    title: '外部来源（单向流入）',
-    subtitle: '配置 ICS 日历订阅、自定义 HTTP 拉取或本机推送目标',
+    title: '外部来源',
+    subtitle: '接入 ICS 日历订阅、自定义 HTTP 拉取或本机推送目标',
   },
   {
     id: 'push',
@@ -485,8 +486,9 @@ function currentNavMeta() {
           <!-- Tab 3: External Sources -->
           <div v-else-if="activeTab === 'sources'" class="space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] text-[var(--ink-muted)]">
-                共 {{ sources.length }} 个来源 · 后续同步保留本地四象限、备注与完成状态
+              <span class="flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
+                <span>已配置 {{ sources.length }} 个来源</span>
+                <InfoTooltip text="单向流入：外部来源仅更新标题、排期、类型与链接；你在本地整理的四象限、备注、提醒和完成状态不会被覆盖，也不会回写到外部系统。" />
               </span>
               <button
                 type="button"
@@ -515,9 +517,9 @@ function currentNavMeta() {
                   v-model="newType"
                   class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 >
-                  <option value="ics">通用 ICS 订阅（Outlook / Google）</option>
-                  <option value="http_pull">自定义 HTTP 拉取（JSON）</option>
-                  <option value="local_push">本机 HTTP 推送目标</option>
+                  <option value="ics">通用 ICS 订阅</option>
+                  <option value="http_pull">自定义 HTTP 拉取</option>
+                  <option value="local_push">本机 HTTP 推送</option>
                 </select>
               </div>
 
@@ -687,7 +689,10 @@ function currentNavMeta() {
             </section>
 
             <section class="space-y-1.5">
-              <div class="text-[11px] font-medium text-[var(--ink-secondary)]">快速推送示例（curl）</div>
+              <div class="flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)]">
+                <span>快速推送示例</span>
+                <InfoTooltip text="POST /items 为增量推送，不删除其他项；PUT /snapshot 为全量快照对齐；DELETE /items/{external_id} 删除单条。" />
+              </div>
               <pre class="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--recessed)] p-3 font-mono text-[10px] leading-relaxed text-[var(--ink-secondary)]">curl -X POST http://127.0.0.1:{{ settings.local_push.port }}/api/v1/sources/&lt;source_id&gt;/items \
   -H "Authorization: Bearer {{ settings.local_push.token }}" \
   -H "Content-Type: application/json" \

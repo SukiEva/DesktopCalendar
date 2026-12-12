@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { Bell, Calendar, ExternalLink, Link2, Trash2, Video, X } from 'lucide-vue-next';
+import InfoTooltip from '@/components/InfoTooltip.vue';
 import { openExternalUrl } from '@/api/tauri';
 import {
   formatLocalDate,
@@ -295,7 +296,10 @@ function handleKeydown(e: KeyboardEvent) {
 
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">类型</label>
+            <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+              <span>类型</span>
+              <InfoTooltip text="任务需手动勾选完成；会议必须设置起止时间，结束时间过后会自动勾选完成（可手动撤销，不会重复勾回）。" />
+            </label>
             <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
               <button
                 type="button"
@@ -311,13 +315,19 @@ function handleKeydown(e: KeyboardEvent) {
                 :class="kind === 'meeting' ? 'bg-[var(--surface)] text-[var(--accent-ink)] shadow-xs' : 'text-[var(--ink-muted)]'"
                 @click="kind = 'meeting'"
               >
-                会议（自动完成）
+                会议
               </button>
             </div>
           </div>
 
           <div>
-            <label class="mb-1 block font-medium text-[var(--ink-secondary)]">四象限属性</label>
+            <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+              <span>四象限</span>
+              <InfoTooltip
+                align="right"
+                text="由「重要」与「紧急」两个开关组合决定待办所在的四象限，不会随排期自动变化。"
+              />
+            </label>
             <div class="flex gap-1.5">
               <button
                 type="button"
@@ -348,7 +358,10 @@ function handleKeydown(e: KeyboardEvent) {
         </div>
 
         <div>
-          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">排期形态</label>
+          <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+            <span>排期</span>
+            <InfoTooltip text="无排期只显示在四象限和列表；全天按纯日期展示在日历；定时支持精确时间段与系统提醒。" />
+          </label>
           <div class="flex rounded-xl bg-[var(--recessed)] p-0.5">
             <button
               type="button"
@@ -409,8 +422,9 @@ function handleKeydown(e: KeyboardEvent) {
               />
             </div>
             <div>
-              <label class="mb-1 block font-medium text-[var(--ink-secondary)]">
-                结束时间{{ kind === 'meeting' ? '（必填）' : '（可选）' }}
+              <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+                <span>结束时间</span>
+                <span v-if="kind === 'meeting'" class="text-[var(--accent)]">*</span>
               </label>
               <input
                 v-model="endDateTime"
@@ -435,7 +449,10 @@ function handleKeydown(e: KeyboardEvent) {
         </div>
 
         <div>
-          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">链接（可选，会议或文档地址）</label>
+          <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+            <span>链接</span>
+            <InfoTooltip text="选填会议或文档链接（http:// 或 https://），保存后可在日历、四象限和列表直接点击打开。" />
+          </label>
           <div class="flex gap-1.5">
             <div class="relative flex-1">
               <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
@@ -460,7 +477,10 @@ function handleKeydown(e: KeyboardEvent) {
         </div>
 
         <div>
-          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">备注（本地保留，不会被外部同步覆盖）</label>
+          <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+            <span>备注</span>
+            <InfoTooltip text="纯文本备注仅保留在本地，即使该待办来自外部同步也不会被下次同步覆盖。" />
+          </label>
           <textarea
             v-model="notes"
             rows="3"

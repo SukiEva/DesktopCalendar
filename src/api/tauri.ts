@@ -106,7 +106,7 @@ function createSeedPreviewTodos(): Todo[] {
   return [
     {
       id: 'preview-1',
-      title: '产品评审会（示例会议）',
+      title: '产品评审会',
       notes: '同步桌面嵌入窗口与外部来源契约',
       link: 'https://claude.ai',
       kind: 'meeting',
@@ -126,7 +126,7 @@ function createSeedPreviewTodos(): Todo[] {
     },
     {
       id: 'preview-2',
-      title: '提交 Q4 架构文档（跨 3 天示例）',
+      title: '提交 Q4 架构文档',
       notes: '',
       link: 'https://github.com/SukiEva/DesktopCalendar',
       kind: 'task',
