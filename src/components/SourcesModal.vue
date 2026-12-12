@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
+import { THEME_PRESETS } from '@/themes/presets';
 import {
   createSource,
   deleteSource,
@@ -329,70 +330,70 @@ function currentNavMeta() {
           <!-- Tab 1: Appearance & General -->
           <div v-if="activeTab === 'appearance' && settings" class="space-y-5">
             <section class="space-y-2.5">
-              <div class="text-[11px] font-semibold text-[var(--ink-secondary)]">外观主题</div>
-              <div class="grid grid-cols-3 gap-2.5">
-                <!-- Claude Light visual card -->
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  配色风格（{{ THEME_PRESETS.length }} 套预设）
+                </span>
                 <button
                   type="button"
-                  class="flex flex-col gap-2 rounded-xl border p-2.5 text-left transition"
-                  :class="
-                    theme === 'claude-light'
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
-                  "
-                  @click="emit('update:theme', 'claude-light')"
-                >
-                  <div class="flex h-12 w-full overflow-hidden rounded-lg border border-[#E5E0D5] bg-[#F7F5F0] p-1.5">
-                    <div class="mr-1.5 flex w-1/2 flex-col gap-1">
-                      <div class="h-2 w-8 rounded bg-[#D97757]/75" />
-                      <div class="flex-1 rounded bg-white" />
-                    </div>
-                    <div class="flex-1 rounded bg-white" />
-                  </div>
-                  <span class="text-[11px] font-medium text-[var(--ink-strong)]">Claude 暖白</span>
-                </button>
-
-                <!-- Claude Dark visual card -->
-                <button
-                  type="button"
-                  class="flex flex-col gap-2 rounded-xl border p-2.5 text-left transition"
-                  :class="
-                    theme === 'claude-dark'
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
-                  "
-                  @click="emit('update:theme', 'claude-dark')"
-                >
-                  <div class="flex h-12 w-full overflow-hidden rounded-lg border border-[#38352F] bg-[#1E1D1A] p-1.5">
-                    <div class="mr-1.5 flex w-1/2 flex-col gap-1">
-                      <div class="h-2 w-8 rounded bg-[#E08666]/85" />
-                      <div class="flex-1 rounded bg-[#2B2925]" />
-                    </div>
-                    <div class="flex-1 rounded bg-[#2B2925]" />
-                  </div>
-                  <span class="text-[11px] font-medium text-[var(--ink-strong)]">Claude 暖黑</span>
-                </button>
-
-                <!-- System visual card -->
-                <button
-                  type="button"
-                  class="flex flex-col gap-2 rounded-xl border p-2.5 text-left transition"
+                  class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition"
                   :class="
                     theme === 'system'
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
                   "
                   @click="emit('update:theme', 'system')"
                 >
-                  <div class="flex h-12 w-full overflow-hidden rounded-lg border border-[var(--border-strong)]">
-                    <div class="w-1/2 bg-[#F7F5F0] p-1.5">
-                      <div class="h-2 w-5 rounded bg-[#D97757]/75" />
+                  跟随系统
+                </button>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="preset in THEME_PRESETS"
+                  :key="preset.id"
+                  type="button"
+                  class="flex flex-col gap-1.5 rounded-xl border p-2 text-left transition"
+                  :class="
+                    theme === preset.id
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                  "
+                  @click="emit('update:theme', preset.id)"
+                >
+                  <div
+                    class="flex h-10 w-full overflow-hidden rounded-lg border border-black/10 p-1.5"
+                    :style="{ backgroundColor: preset.preview.bg }"
+                  >
+                    <div class="mr-1.5 flex w-1/2 flex-col gap-1">
+                      <div
+                        class="h-1.5 w-7 rounded-full"
+                        :style="{ backgroundColor: preset.preview.accent }"
+                      />
+                      <div
+                        class="flex-1 rounded"
+                        :style="{ backgroundColor: preset.preview.card }"
+                      />
                     </div>
-                    <div class="w-1/2 bg-[#1E1D1A] p-1.5">
-                      <div class="h-2 w-5 rounded bg-[#E08666]/85" />
+                    <div class="flex flex-1 flex-col gap-1">
+                      <div
+                        class="h-1.5 w-5 rounded-full"
+                        :style="{ backgroundColor: preset.preview.secondary }"
+                      />
+                      <div
+                        class="flex-1 rounded"
+                        :style="{ backgroundColor: preset.preview.card }"
+                      />
                     </div>
                   </div>
-                  <span class="text-[11px] font-medium text-[var(--ink-strong)]">跟随系统</span>
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="truncate text-[11px] font-medium text-[var(--ink-strong)]">
+                      {{ preset.name }}
+                    </span>
+                    <span class="shrink-0 text-[9px] text-[var(--ink-muted)]">
+                      {{ preset.group === 'light' ? '浅' : '深' }}
+                    </span>
+                  </div>
                 </button>
               </div>
             </section>

@@ -38,6 +38,10 @@ import {
   updateTodo,
 } from '@/api/tauri';
 import {
+  applyThemePreset,
+  resolveThemePreset,
+} from '@/themes/presets';
+import {
   quadrantFlags,
   type CreateTodoInput,
   type Quadrant,
@@ -67,10 +71,7 @@ let unlistenOpenSettings: (() => void) | null = null;
 let mediaQuery: MediaQueryList | null = null;
 
 function applyThemeToDom(mode: ThemeMode) {
-  const isDark =
-    mode === 'claude-dark' ||
-    (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  applyThemePreset(mode);
 }
 
 function handleSystemThemeChange() {
@@ -124,15 +125,21 @@ function selectTheme(next: ThemeMode) {
 }
 
 function cycleTheme() {
-  const order: ThemeMode[] = ['claude-light', 'claude-dark', 'system'];
-  const idx = order.indexOf(theme.value);
-  selectTheme(order[(idx + 1) % order.length]);
+  const active = resolveThemePreset(theme.value);
+  if (theme.value === 'github-light') return selectTheme('github-dark');
+  if (theme.value === 'github-dark') return selectTheme('github-light');
+  if (theme.value === 'ayu-light') return selectTheme('ayu-mirage');
+  if (theme.value === 'ayu-mirage') return selectTheme('ayu-dark');
+  if (theme.value === 'ayu-dark') return selectTheme('ayu-light');
+  if (theme.value === 'catppuccin-latte') return selectTheme('catppuccin-mocha');
+  if (theme.value === 'catppuccin-mocha') return selectTheme('catppuccin-latte');
+  selectTheme(active.group === 'light' ? 'claude-dark' : 'claude-light');
 }
 
 function themeLabel(t: ThemeMode): string {
-  if (t === 'claude-light') return '主题：Claude 暖白（点击切换）';
-  if (t === 'claude-dark') return '主题：Claude 暖黑（点击切换）';
-  return '主题：跟随系统（点击切换）';
+  if (t === 'system') return '主题：跟随系统（点击切换深浅）';
+  const preset = resolveThemePreset(t);
+  return `主题：${preset.name}（点击切换深浅，更多主题见设置）`;
 }
 
 async function handleCreate(input: CreateTodoInput) {
@@ -316,9 +323,12 @@ function toggleRightCollapse() {
           :title="themeLabel(theme)"
           @click="cycleTheme"
         >
-          <Sun v-if="theme === 'claude-light'" class="h-3.5 w-3.5 text-[var(--accent)]" />
-          <Moon v-else-if="theme === 'claude-dark'" class="h-3.5 w-3.5 text-[var(--accent)]" />
-          <Monitor v-else class="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Monitor v-if="theme === 'system'" class="h-3.5 w-3.5 text-[var(--accent)]" />
+          <Sun
+            v-else-if="resolveThemePreset(theme).group === 'light'"
+            class="h-3.5 w-3.5 text-[var(--accent)]"
+          />
+          <Moon v-else class="h-3.5 w-3.5 text-[var(--accent)]" />
         </button>
 
         <button

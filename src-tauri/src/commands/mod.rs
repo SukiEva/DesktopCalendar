@@ -197,7 +197,10 @@ pub fn save_window_layout(
         settings.window.calendar_view = v;
     }
     if let Some(v) = patch.theme {
-        if matches!(v.as_str(), "claude-light" | "claude-dark" | "system") {
+        let valid = !v.is_empty()
+            && v.len() <= 32
+            && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if valid {
             settings.window.theme = v;
         }
     }
