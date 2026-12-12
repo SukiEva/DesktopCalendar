@@ -19,6 +19,19 @@ use crate::domain::{SourceType, TodoKind};
 use crate::server::LocalPushServerManager;
 use crate::sync::SyncEngine;
 
+fn resolve_data_dir(app: &tauri::App) -> std::path::PathBuf {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            if exe_dir.join("portable.flag").exists() {
+                return exe_dir.join("data");
+            }
+        }
+    }
+    app.path()
+        .app_data_dir()
+        .expect("failed to resolve app data dir")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -37,10 +50,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("failed to resolve app data dir");
+            let data_dir = resolve_data_dir(app);
             let db = Arc::new(
                 Database::open(&data_dir.join("data.db"))
                     .expect("failed to initialize sqlite database"),

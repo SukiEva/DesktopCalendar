@@ -71,7 +71,8 @@ pnpm tauri build
 
 ### 本地数据存储位置
 - **macOS**：`~/Library/Application Support/com.desktopcalendar.app/data.db`
-- **Windows**：`%APPDATA%\com.desktopcalendar.app\data.db`
+- **Windows（安装版）**：`%APPDATA%\com.desktopcalendar.app\data.db`
+- **Windows（便携版）**：当可执行文件同级目录存在 `portable.flag` 时，数据自动保存在同级 `data\data.db`
 
 ---
 

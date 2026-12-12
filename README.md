@@ -5,7 +5,7 @@
 **面向 macOS 与 Windows 的极简桌面四象限待办与日历应用**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](https://github.com/SukiEva/DesktopCalendar/releases)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](https://github.com/SukiEva/DesktopCalendar/releases)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
@@ -50,7 +50,11 @@
 ## 快速开始
 
 ### 1. 下载安装
-前往 [Releases 页面](https://github.com/SukiEva/DesktopCalendar/releases) 下载对应平台安装包（macOS `.dmg` / Windows `.msi` / `.exe`）。
+前往 [Releases 页面](https://github.com/SukiEva/DesktopCalendar/releases) 下载对应平台版本：
+- **macOS**：`.dmg` 安装包（Apple Silicon & Intel）
+- **Windows 安装版**：NSIS `.exe` 或 `.msi` 安装程序
+- **Windows 便携版**：`DesktopCalendar_<version>_x64_portable.zip`（解压即用，内置 `portable.flag`，数据保存在程序同级 `data/data.db`）
+- **Linux**：`.deb`、`.rpm` 或 `.AppImage`
 
 ### 2. 本地开发
 
