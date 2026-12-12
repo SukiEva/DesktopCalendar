@@ -68,6 +68,8 @@ pub struct Todo {
     pub id: TodoId,
     pub title: String,
     pub notes: String,
+    #[serde(default)]
+    pub link: String,
     pub kind: TodoKind,
     pub important: bool,
     pub urgent: bool,
@@ -97,6 +99,8 @@ pub struct CreateTodoInput {
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
+    pub link: String,
+    #[serde(default)]
     pub kind: TodoKind,
     #[serde(default)]
     pub important: bool,
@@ -114,6 +118,7 @@ pub struct UpdateTodoInput {
     pub id: TodoId,
     pub title: Option<String>,
     pub notes: Option<String>,
+    pub link: Option<String>,
     pub kind: Option<TodoKind>,
     pub important: Option<bool>,
     pub urgent: Option<bool>,
@@ -320,8 +325,23 @@ impl From<DomainError> for ApiError {
 
 const ALLOWED_REMIND_MINUTES: [u16; 6] = [0, 5, 10, 15, 30, 60];
 
+pub fn validate_external_url(raw: &str) -> Result<(), DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(DomainError::Validation(
+            "link must start with http:// or https://".into(),
+        ))
+    }
+}
+
 pub fn validate_todo_fields(
     title: &str,
+    link: &str,
     kind: TodoKind,
     schedule: &Schedule,
     remind_before_minutes: Option<u16>,
@@ -329,6 +349,7 @@ pub fn validate_todo_fields(
     if title.trim().is_empty() {
         return Err(DomainError::Validation("title cannot be empty".into()));
     }
+    validate_external_url(link)?;
 
     match schedule {
         Schedule::None => {
@@ -394,9 +415,10 @@ mod tests {
 
     #[test]
     fn meeting_requires_timed_with_end() {
-        assert!(validate_todo_fields("Standup", TodoKind::Meeting, &Schedule::None, None).is_err());
+        assert!(validate_todo_fields("Standup", "", TodoKind::Meeting, &Schedule::None, None).is_err());
         assert!(validate_todo_fields(
             "Standup",
+            "",
             TodoKind::Meeting,
             &Schedule::Timed {
                 start_at: 1000,
@@ -407,6 +429,7 @@ mod tests {
         .is_err());
         assert!(validate_todo_fields(
             "Standup",
+            "https://teams.microsoft.com/l/meetup-join/demo",
             TodoKind::Meeting,
             &Schedule::Timed {
                 start_at: 1000,
@@ -415,6 +438,14 @@ mod tests {
             Some(10)
         )
         .is_ok());
+        assert!(validate_todo_fields(
+            "Bad Link",
+            "javascript:alert(1)",
+            TodoKind::Task,
+            &Schedule::None,
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -423,7 +454,7 @@ mod tests {
             start_date: "2026-12-15".into(),
             end_date: "2026-12-15".into(),
         };
-        assert!(validate_todo_fields("Report", TodoKind::Task, &sched, Some(10)).is_err());
-        assert!(validate_todo_fields("Report", TodoKind::Task, &sched, None).is_ok());
+        assert!(validate_todo_fields("Report", "", TodoKind::Task, &sched, Some(10)).is_err());
+        assert!(validate_todo_fields("Report", "", TodoKind::Task, &sched, None).is_ok());
     }
 }

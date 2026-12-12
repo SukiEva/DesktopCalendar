@@ -20,6 +20,8 @@ pub struct ExternalTodo {
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
+    pub link: String,
+    #[serde(default)]
     pub kind: TodoKind,
     pub schedule: Schedule,
     pub important: Option<bool>,
@@ -154,7 +156,7 @@ impl SyncEngine {
             if item.external_id.trim().is_empty() {
                 return Err(DomainError::Validation("external_id cannot be empty".into()));
             }
-            validate_todo_fields(&item.title, item.kind, &item.schedule, None)?;
+            validate_todo_fields(&item.title, &item.link, item.kind, &item.schedule, None)?;
         }
 
         let settings = db.get_settings()?;
@@ -190,15 +192,16 @@ impl SyncEngine {
 
                         tx.execute(
                             "INSERT INTO todos (
-                                id, title, notes, kind, important, urgent,
+                                id, title, notes, link, kind, important, urgent,
                                 schedule_kind, start_date, end_date, start_at, end_at,
                                 remind_before_minutes, source_id, external_id,
                                 created_at, updated_at
-                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                             params![
                                 id,
                                 item.title.trim(),
                                 item.notes,
+                                item.link.trim(),
                                 item.kind.as_str(),
                                 i64::from(important),
                                 i64::from(urgent),
@@ -239,6 +242,7 @@ impl SyncEngine {
                                  end_at = ?8,
                                  completed_at = ?9,
                                  remind_before_minutes = CASE WHEN ?10 = 1 THEN NULL ELSE remind_before_minutes END,
+                                 link = CASE WHEN length(trim(?12)) > 0 THEN trim(?12) ELSE link END,
                                  updated_at = ?11
                              WHERE id = ?1",
                             params![
@@ -253,6 +257,7 @@ impl SyncEngine {
                                 next_completed,
                                 i64::from(clear_reminder),
                                 now,
+                                item.link,
                             ],
                         )?;
                         updated += 1;
@@ -321,6 +326,7 @@ mod tests {
                 external_id: "evt-1".into(),
                 title: "Design Review".into(),
                 notes: "Initial agenda".into(),
+                link: "https://meet.example.com/design".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 3600,
@@ -333,6 +339,7 @@ mod tests {
                 external_id: "evt-2".into(),
                 title: "Cancelled Meeting".into(),
                 notes: "".into(),
+                link: "".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 10800,
@@ -353,6 +360,7 @@ mod tests {
             id: evt1.id.clone(),
             title: None,
             notes: Some("My local prep notes".into()),
+            link: None,
             kind: None,
             important: Some(true),
             urgent: Some(true),
@@ -366,6 +374,7 @@ mod tests {
             external_id: "evt-1".into(),
             title: "Design Review (Moved)".into(),
             notes: "Overwrite attempt".into(),
+            link: "".into(),
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
                 start_at: now + 5400,

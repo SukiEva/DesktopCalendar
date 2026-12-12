@@ -14,6 +14,7 @@ export interface Todo {
   id: string;
   title: string;
   notes: string;
+  link: string;
   kind: TodoKind;
   important: boolean;
   urgent: boolean;
@@ -29,6 +30,7 @@ export interface Todo {
 export interface CreateTodoInput {
   title: string;
   notes?: string;
+  link?: string;
   kind?: TodoKind;
   important?: boolean;
   urgent?: boolean;
@@ -40,6 +42,7 @@ export interface UpdateTodoInput {
   id: string;
   title?: string;
   notes?: string;
+  link?: string;
   kind?: TodoKind;
   important?: boolean;
   urgent?: boolean;

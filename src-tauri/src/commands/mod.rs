@@ -240,6 +240,41 @@ pub fn regenerate_push_token(
 }
 
 #[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), ApiError> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError {
+            code: "VALIDATION_ERROR".into(),
+            message: "url cannot be empty".into(),
+        });
+    }
+    crate::domain::validate_external_url(trimmed).map_err(ApiError::from)?;
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(trimmed).status();
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", trimmed])
+        .status();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open").arg(trimmed).status();
+
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(ApiError {
+            code: "OPEN_URL_FAILED".into(),
+            message: format!("failed to open url (exit {s})"),
+        }),
+        Err(e) => Err(ApiError {
+            code: "OPEN_URL_FAILED".into(),
+            message: e.to_string(),
+        }),
+    }
+}
+
+#[tauri::command]
 pub fn list_sources(db: State<'_, Arc<Database>>) -> Result<Vec<SourceView>, ApiError> {
     db.list_sources().map_err(ApiError::from)
 }

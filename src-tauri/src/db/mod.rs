@@ -77,14 +77,14 @@ impl Database {
     pub fn list_todos(&self, include_completed: bool) -> Result<Vec<Todo>, DomainError> {
         self.with_conn(|conn| {
             let sql = if include_completed {
-                "SELECT id, title, notes, kind, important, urgent,
+                "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
                         created_at, updated_at
                  FROM todos
                  ORDER BY created_at DESC"
             } else {
-                "SELECT id, title, notes, kind, important, urgent,
+                "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
                         created_at, updated_at
@@ -113,7 +113,7 @@ impl Database {
         } else {
             None
         };
-        validate_todo_fields(&input.title, input.kind, &input.schedule, remind)?;
+        validate_todo_fields(&input.title, &input.link, input.kind, &input.schedule, remind)?;
 
         let now = Utc::now().timestamp();
         let id = Uuid::now_v7().to_string();
@@ -122,14 +122,15 @@ impl Database {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO todos (
-                    id, title, notes, kind, important, urgent,
+                    id, title, notes, link, kind, important, urgent,
                     schedule_kind, start_date, end_date, start_at, end_at,
                     remind_before_minutes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     id,
                     input.title.trim(),
                     input.notes,
+                    input.link.trim(),
                     input.kind.as_str(),
                     i64::from(input.important),
                     i64::from(input.urgent),
@@ -152,6 +153,7 @@ impl Database {
             let current = get_todo_by_id(conn, &input.id)?;
             let title = input.title.unwrap_or(current.title);
             let notes = input.notes.unwrap_or(current.notes);
+            let link = input.link.unwrap_or(current.link);
             let kind = input.kind.unwrap_or(current.kind);
             let important = input.important.unwrap_or(current.important);
             let urgent = input.urgent.unwrap_or(current.urgent);
@@ -163,22 +165,23 @@ impl Database {
             if !matches!(schedule, Schedule::Timed { .. }) {
                 remind = None;
             }
-            validate_todo_fields(&title, kind, &schedule, remind)?;
+            validate_todo_fields(&title, &link, kind, &schedule, remind)?;
 
             let now = Utc::now().timestamp();
             let (sk, sd, ed, sa, ea) = schedule_to_columns(&schedule);
 
             conn.execute(
                 "UPDATE todos
-                 SET title = ?2, notes = ?3, kind = ?4, important = ?5, urgent = ?6,
-                     schedule_kind = ?7, start_date = ?8, end_date = ?9,
-                     start_at = ?10, end_at = ?11, remind_before_minutes = ?12,
-                     updated_at = ?13
+                 SET title = ?2, notes = ?3, link = ?4, kind = ?5, important = ?6, urgent = ?7,
+                     schedule_kind = ?8, start_date = ?9, end_date = ?10,
+                     start_at = ?11, end_at = ?12, remind_before_minutes = ?13,
+                     updated_at = ?14
                  WHERE id = ?1",
                 params![
                     input.id,
                     title.trim(),
                     notes,
+                    link.trim(),
                     kind.as_str(),
                     i64::from(important),
                     i64::from(urgent),
@@ -262,7 +265,7 @@ impl Database {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let mut stmt = tx.prepare(
-                "SELECT id, title, notes, kind, important, urgent,
+                "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
                         created_at, updated_at
@@ -545,7 +548,7 @@ pub fn schedule_to_columns(
 
 fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
     conn.query_row(
-        "SELECT id, title, notes, kind, important, urgent,
+        "SELECT id, title, notes, link, kind, important, urgent,
                 schedule_kind, start_date, end_date, start_at, end_at,
                 remind_before_minutes, completed_at, source_id, external_id,
                 created_at, updated_at
@@ -558,17 +561,17 @@ fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
 }
 
 fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
-    let kind_str: String = row.get(3)?;
+    let kind_str: String = row.get(4)?;
     let kind = TodoKind::from_db(&kind_str).unwrap_or(TodoKind::Task);
-    let schedule_kind: String = row.get(6)?;
+    let schedule_kind: String = row.get(7)?;
     let schedule = match schedule_kind.as_str() {
         "all_day" => Schedule::AllDay {
-            start_date: row.get::<_, String>(7)?,
-            end_date: row.get::<_, String>(8)?,
+            start_date: row.get::<_, String>(8)?,
+            end_date: row.get::<_, String>(9)?,
         },
         "timed" => Schedule::Timed {
-            start_at: row.get::<_, i64>(9)?,
-            end_at: row.get::<_, Option<i64>>(10)?,
+            start_at: row.get::<_, i64>(10)?,
+            end_at: row.get::<_, Option<i64>>(11)?,
         },
         _ => Schedule::None,
     };
@@ -577,16 +580,17 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
         id: row.get(0)?,
         title: row.get(1)?,
         notes: row.get(2)?,
+        link: row.get(3)?,
         kind,
-        important: row.get::<_, i64>(4)? != 0,
-        urgent: row.get::<_, i64>(5)? != 0,
+        important: row.get::<_, i64>(5)? != 0,
+        urgent: row.get::<_, i64>(6)? != 0,
         schedule,
-        remind_before_minutes: row.get::<_, Option<i64>>(11)?.map(|v| v as u16),
-        completed_at: row.get(12)?,
-        source_id: row.get(13)?,
-        external_id: row.get(14)?,
-        created_at: row.get(15)?,
-        updated_at: row.get(16)?,
+        remind_before_minutes: row.get::<_, Option<i64>>(12)?.map(|v| v as u16),
+        completed_at: row.get(13)?,
+        source_id: row.get(14)?,
+        external_id: row.get(15)?,
+        created_at: row.get(16)?,
+        updated_at: row.get(17)?,
     })
 }
 
@@ -601,6 +605,7 @@ mod tests {
             .create_todo(CreateTodoInput {
                 title: "Weekly Sync".into(),
                 notes: "".into(),
+                link: "".into(),
                 kind: TodoKind::Meeting,
                 important: true,
                 urgent: false,
@@ -633,6 +638,7 @@ mod tests {
         db.create_todo(CreateTodoInput {
             title: "Old Meeting".into(),
             notes: "".into(),
+            link: "".into(),
             kind: TodoKind::Meeting,
             important: false,
             urgent: false,
@@ -651,6 +657,7 @@ mod tests {
             .create_todo(CreateTodoInput {
                 title: "Upcoming Review".into(),
                 notes: "".into(),
+                link: "".into(),
                 kind: TodoKind::Meeting,
                 important: true,
                 urgent: true,
@@ -673,6 +680,7 @@ mod tests {
             id: upcoming.id.clone(),
             title: None,
             notes: None,
+            link: None,
             kind: None,
             important: None,
             urgent: None,
@@ -706,6 +714,7 @@ mod tests {
             .create_todo(CreateTodoInput {
                 title: "Timed Task".into(),
                 notes: "Initial".into(),
+                link: "https://example.com/spec".into(),
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -723,6 +732,7 @@ mod tests {
                 id: t.id.clone(),
                 title: Some("All-day Task".into()),
                 notes: None,
+                link: None,
                 kind: None,
                 important: None,
                 urgent: Some(true),
@@ -757,6 +767,7 @@ mod tests {
                     external_id: "done-1".into(),
                     title: "Done Item".into(),
                     notes: "".into(),
+                    link: "".into(),
                     kind: TodoKind::Task,
                     schedule: Schedule::None,
                     important: None,
@@ -766,6 +777,7 @@ mod tests {
                     external_id: "open-1".into(),
                     title: "Open Item".into(),
                     notes: "".into(),
+                    link: "".into(),
                     kind: TodoKind::Task,
                     schedule: Schedule::None,
                     important: None,

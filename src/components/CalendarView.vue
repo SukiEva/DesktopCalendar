@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Plus, Video, X } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video, X } from 'lucide-vue-next';
+import { openExternalUrl } from '@/api/tauri';
 import {
   formatLocalDate,
   formatTimeHm,
@@ -625,7 +626,16 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 <span v-if="todo.schedule.kind === 'timed'" class="tabular-nums shrink-0 opacity-80">
                   {{ formatTimeHm(todo.schedule.start_at) }}
                 </span>
-                <span class="truncate">{{ todo.title }}</span>
+                <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
+                <button
+                  v-if="todo.link"
+                  type="button"
+                  class="shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                  :title="`打开链接：${todo.link}`"
+                  @click.stop="openExternalUrl(todo.link)"
+                >
+                  <ExternalLink class="h-2.5 w-2.5" />
+                </button>
               </div>
             </div>
           </div>
@@ -655,7 +665,16 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, bar.todo)"
               @click="emit('edit', bar.todo)"
             >
-              <span class="truncate">{{ bar.todo.title }}</span>
+              <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
+              <button
+                v-if="bar.todo.link"
+                type="button"
+                class="ml-1 shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                :title="`打开链接：${bar.todo.link}`"
+                @click.stop="openExternalUrl(bar.todo.link)"
+              >
+                <ExternalLink class="h-2.5 w-2.5" />
+              </button>
             </div>
           </div>
         </div>
@@ -715,7 +734,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="todo in allDayTodosOnDate(day.dateStr)"
               :key="todo.id"
               draggable="true"
-              class="cursor-pointer truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+              class="flex cursor-pointer items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium"
               :class="
                 todo.completed_at
                   ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
@@ -724,7 +743,16 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, todo)"
               @click="emit('edit', todo)"
             >
-              {{ todo.title }}
+              <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
+              <button
+                v-if="todo.link"
+                type="button"
+                class="shrink-0 rounded p-0.5 opacity-75 transition hover:bg-black/10 hover:opacity-100"
+                :title="`打开链接：${todo.link}`"
+                @click.stop="openExternalUrl(todo.link)"
+              >
+                <ExternalLink class="h-2.5 w-2.5" />
+              </button>
             </div>
           </div>
         </div>
@@ -814,9 +842,20 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, item.todo)"
               @click.stop="emit('edit', item.todo)"
             >
-              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex items-center gap-0.5 text-[9px] opacity-85">
-                <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
-                <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
+              <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex items-center justify-between gap-1 text-[9px] opacity-85">
+                <span class="flex items-center gap-0.5">
+                  <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
+                  <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
+                </span>
+                <button
+                  v-if="item.todo.link"
+                  type="button"
+                  class="shrink-0 rounded p-0.5 hover:bg-black/10"
+                  :title="`打开链接：${item.todo.link}`"
+                  @click.stop="openExternalUrl(item.todo.link)"
+                >
+                  <ExternalLink class="h-2.5 w-2.5" />
+                </button>
               </div>
               <div class="truncate font-semibold">{{ item.todo.title }}</div>
             </div>

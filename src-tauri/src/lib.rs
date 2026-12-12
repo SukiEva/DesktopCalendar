@@ -284,6 +284,7 @@ pub fn run() {
             commands::set_window_locked,
             commands::set_window_opacity,
             commands::save_window_layout,
+            commands::open_external_url,
             commands::list_sources,
             commands::create_source,
             commands::update_source,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ChevronDown, ChevronRight, Plus, Trash2, Video } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2, Video } from 'lucide-vue-next';
+import { openExternalUrl } from '@/api/tauri';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -179,6 +180,15 @@ function scheduleBadge(todo: Todo): string | null {
             <span v-if="scheduleBadge(todo)" class="tabular-nums text-[10px] text-[var(--ink-muted)]">
               {{ scheduleBadge(todo) }}
             </span>
+            <button
+              v-if="todo.link"
+              type="button"
+              class="rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
+              :title="`打开链接：${todo.link}`"
+              @click.stop="openExternalUrl(todo.link)"
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               class="opacity-0 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:opacity-100"

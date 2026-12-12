@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS todos (
     id                          TEXT PRIMARY KEY,
     title                       TEXT NOT NULL CHECK (length(trim(title)) > 0),
     notes                       TEXT NOT NULL DEFAULT '',
+    link                        TEXT NOT NULL DEFAULT '',
     kind                        TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('task', 'meeting')),
     important                   INTEGER NOT NULL DEFAULT 0 CHECK (important IN (0, 1)),
     urgent                      INTEGER NOT NULL DEFAULT 0 CHECK (urgent IN (0, 1)),

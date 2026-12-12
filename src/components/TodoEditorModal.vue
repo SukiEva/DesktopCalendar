@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Bell, Calendar, Trash2, Video, X } from 'lucide-vue-next';
+import { Bell, Calendar, ExternalLink, Link2, Trash2, Video, X } from 'lucide-vue-next';
+import { openExternalUrl } from '@/api/tauri';
 import {
   formatLocalDate,
   type RemindMinutes,
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 
 const title = ref('');
 const notes = ref('');
+const link = ref('');
 const kind = ref<TodoKind>('task');
 const important = ref(false);
 const urgent = ref(false);
@@ -67,6 +69,7 @@ watch(
     if (!t) return;
     title.value = t.title;
     notes.value = t.notes;
+    link.value = t.link ?? '';
     kind.value = t.kind;
     important.value = t.important;
     urgent.value = t.urgent;
@@ -156,10 +159,17 @@ function handleSave() {
     return;
   }
 
+  const trimmedLink = link.value.trim();
+  if (trimmedLink && !/^https?:\/\//i.test(trimmedLink)) {
+    errorMsg.value = '链接需以 http:// 或 https:// 开头';
+    return;
+  }
+
   emit('save', {
     id: props.todo.id,
     title: trimmedTitle,
     notes: notes.value,
+    link: trimmedLink,
     kind: kind.value,
     important: important.value,
     urgent: urgent.value,
@@ -346,6 +356,31 @@ function handleSave() {
                 {{ opt.label }}
               </option>
             </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">链接（可选，会议或文档地址）</label>
+          <div class="flex gap-1.5">
+            <div class="relative flex-1">
+              <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+              <input
+                v-model="link"
+                type="url"
+                placeholder="https://..."
+                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-3 pl-8 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <button
+              v-if="link.trim()"
+              type="button"
+              class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
+              title="在浏览器中打开链接"
+              @click="openExternalUrl(link)"
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+              <span>打开</span>
+            </button>
           </div>
         </div>
 

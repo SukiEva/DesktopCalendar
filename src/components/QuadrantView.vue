@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, Plus, Trash2, Video } from 'lucide-vue-next';
+import { Check, ExternalLink, Plus, Trash2, Video } from 'lucide-vue-next';
+import { openExternalUrl } from '@/api/tauri';
 import {
   deriveQuadrant,
   formatTimeHm,
@@ -229,6 +230,16 @@ function onDrop(e: DragEvent, q: Quadrant) {
                 {{ scheduleLabel(todo) }}
               </div>
             </div>
+
+            <button
+              v-if="todo.link"
+              type="button"
+              class="rounded-md p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
+              :title="`打开链接：${todo.link}`"
+              @click.stop="openExternalUrl(todo.link)"
+            >
+              <ExternalLink class="h-3.5 w-3.5" />
+            </button>
 
             <button
               type="button"

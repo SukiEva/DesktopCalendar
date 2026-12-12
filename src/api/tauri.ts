@@ -108,6 +108,7 @@ function createSeedPreviewTodos(): Todo[] {
       id: 'preview-1',
       title: '产品评审会（示例会议）',
       notes: '同步桌面嵌入窗口与外部来源契约',
+      link: 'https://claude.ai',
       kind: 'meeting',
       important: true,
       urgent: true,
@@ -127,6 +128,7 @@ function createSeedPreviewTodos(): Todo[] {
       id: 'preview-2',
       title: '提交 Q4 架构文档（跨 3 天示例）',
       notes: '',
+      link: 'https://github.com/SukiEva/DesktopCalendar',
       kind: 'task',
       important: true,
       urgent: false,
@@ -146,6 +148,7 @@ function createSeedPreviewTodos(): Todo[] {
       id: 'preview-3',
       title: '回复测试环境权限申请',
       notes: '',
+      link: '',
       kind: 'task',
       important: false,
       urgent: true,
@@ -161,6 +164,7 @@ function createSeedPreviewTodos(): Todo[] {
       id: 'preview-4',
       title: '整理无排期灵感清单',
       notes: '拖拽我到右侧日历可以快速排期',
+      link: '',
       kind: 'task',
       important: false,
       urgent: false,
@@ -193,6 +197,7 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
     id: `preview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: input.title.trim(),
     notes: input.notes ?? '',
+    link: input.link?.trim() ?? '',
     kind,
     important: input.important ?? false,
     urgent: input.urgent ?? false,
@@ -224,6 +229,7 @@ export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
     ...current,
     title: input.title !== undefined ? input.title.trim() : current.title,
     notes: input.notes !== undefined ? input.notes : current.notes,
+    link: input.link !== undefined ? input.link.trim() : current.link,
     kind: input.kind ?? current.kind,
     important: input.important ?? current.important,
     urgent: input.urgent ?? current.urgent,
@@ -387,6 +393,16 @@ export async function triggerSourceSync(id: string): Promise<SyncReport> {
     s.id === id ? { ...s, last_sync_at: now, last_sync_status: 'ok', last_sync_error: null } : s,
   );
   return { source_id: id, created: 0, updated: 0, deleted: 0, synced_at: now };
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  if (isTauriRuntime()) {
+    await invoke<void>('open_external_url', { url: trimmed });
+    return;
+  }
+  window.open(trimmed, '_blank', 'noopener,noreferrer');
 }
 
 export async function onTodosChanged(cb: () => void): Promise<UnlistenFn> {

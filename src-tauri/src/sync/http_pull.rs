@@ -39,6 +39,8 @@ pub struct ExternalTodoWire {
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
+    pub link: String,
+    #[serde(default)]
     pub kind: TodoKind,
     pub schedule: ScheduleWire,
     pub important: Option<bool>,
@@ -108,6 +110,7 @@ impl ExternalTodoWire {
             external_id: self.external_id,
             title: self.title,
             notes: self.notes,
+            link: self.link,
             kind: self.kind,
             schedule,
             important: self.important,

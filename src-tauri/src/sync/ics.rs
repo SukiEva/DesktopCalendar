@@ -112,10 +112,28 @@ struct RawEvent {
     uid: Option<String>,
     summary: Option<String>,
     description: Option<String>,
+    location: Option<String>,
+    url: Option<String>,
     status: Option<String>,
     dtstart: Option<IcsTime>,
     dtend: Option<IcsTime>,
     rrule: Option<String>,
+}
+
+fn extract_first_http_url(text: &str) -> Option<String> {
+    for prefix in ["https://", "http://"] {
+        if let Some(start) = text.find(prefix) {
+            let slice = &text[start..];
+            let end = slice
+                .find(|c: char| c.is_whitespace() || matches!(c, '>' | ')' | ']' | '"' | '\''))
+                .unwrap_or(slice.len());
+            let candidate = slice[..end].trim_end_matches(['.', ',', ';']);
+            if candidate.len() > prefix.len() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab).
@@ -337,6 +355,8 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
             "UID" => ev.uid = Some(val.trim().to_string()),
             "SUMMARY" => ev.summary = Some(unescape_ics_text(val.trim())),
             "DESCRIPTION" => ev.description = Some(unescape_ics_text(val.trim())),
+            "LOCATION" => ev.location = Some(unescape_ics_text(val.trim())),
+            "URL" => ev.url = Some(val.trim().to_string()),
             "STATUS" => ev.status = Some(val.trim().to_uppercase()),
             "DTSTART" => ev.dtstart = parse_ics_time(params, val),
             "DTEND" => ev.dtend = parse_ics_time(params, val),
@@ -364,6 +384,12 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
             continue;
         };
         let notes = ev.description.unwrap_or_default();
+        let link = ev
+            .url
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .or_else(|| ev.location.as_deref().and_then(extract_first_http_url))
+            .or_else(|| extract_first_http_url(&notes))
+            .unwrap_or_default();
 
         match ev.dtstart {
             Some(IcsTime::Date(start_d)) => {
@@ -377,6 +403,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         external_id: uid,
                         title,
                         notes,
+                        link,
                         kind: TodoKind::Task,
                         schedule: Schedule::AllDay {
                             start_date: start_d.format("%Y-%m-%d").to_string(),
@@ -405,6 +432,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             external_id: format!("{uid}#{occ_iso}"),
                             title: title.clone(),
                             notes: notes.clone(),
+                            link: link.clone(),
                             kind: TodoKind::Meeting,
                             schedule: Schedule::Timed {
                                 start_at: occ_start,
@@ -419,6 +447,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         external_id: uid,
                         title,
                         notes,
+                        link,
                         kind: TodoKind::Meeting,
                         schedule: Schedule::Timed {
                             start_at: start_ts,
