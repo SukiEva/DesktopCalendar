@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -25,7 +27,7 @@ struct WindowModeChangedPayload {
 
 #[tauri::command]
 pub fn list_todos(
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     include_completed: Option<bool>,
 ) -> Result<Vec<Todo>, ApiError> {
     db.list_todos(include_completed.unwrap_or(true))
@@ -35,7 +37,7 @@ pub fn list_todos(
 #[tauri::command]
 pub fn create_todo(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     input: CreateTodoInput,
 ) -> Result<Todo, ApiError> {
     let todo = db.create_todo(input).map_err(ApiError::from)?;
@@ -46,7 +48,7 @@ pub fn create_todo(
 #[tauri::command]
 pub fn update_todo(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     input: UpdateTodoInput,
 ) -> Result<Todo, ApiError> {
     let todo = db.update_todo(input).map_err(ApiError::from)?;
@@ -57,7 +59,7 @@ pub fn update_todo(
 #[tauri::command]
 pub fn toggle_todo_complete(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     id: String,
     completed: bool,
 ) -> Result<Todo, ApiError> {
@@ -71,7 +73,7 @@ pub fn toggle_todo_complete(
 #[tauri::command]
 pub fn delete_todo(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     id: String,
 ) -> Result<(), ApiError> {
     db.delete_todo(&id).map_err(ApiError::from)?;
@@ -80,14 +82,14 @@ pub fn delete_todo(
 }
 
 #[tauri::command]
-pub fn get_settings(db: State<'_, Database>) -> Result<AppSettings, ApiError> {
+pub fn get_settings(db: State<'_, Arc<Database>>) -> Result<AppSettings, ApiError> {
     db.get_settings().map_err(ApiError::from)
 }
 
 #[tauri::command]
 pub fn set_window_mode(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     mode: WindowMode,
 ) -> Result<WindowMode, ApiError> {
     apply_and_persist_window_mode(&app, &db, mode)
@@ -117,7 +119,7 @@ pub fn apply_and_persist_window_mode(
 }
 
 pub fn toggle_window_mode_internal(app: &AppHandle) -> Result<WindowMode, ApiError> {
-    let db = app.state::<Database>();
+    let db = app.state::<Arc<Database>>();
     let current = db.get_settings().map_err(ApiError::from)?.window.mode;
     let next = match current {
         WindowMode::Desktop => WindowMode::Floating,
@@ -143,7 +145,7 @@ pub fn register_toggle_shortcut(app: &AppHandle, shortcut_str: &str) {
 #[tauri::command]
 pub fn set_window_locked(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     locked: bool,
 ) -> Result<(), ApiError> {
     if let Some(window) = app.get_webview_window("main") {
@@ -156,9 +158,43 @@ pub fn set_window_locked(
 }
 
 #[tauri::command]
-pub fn set_window_opacity(db: State<'_, Database>, opacity: f64) -> Result<(), ApiError> {
+pub fn set_window_opacity(db: State<'_, Arc<Database>>, opacity: f64) -> Result<(), ApiError> {
     let mut settings = db.get_settings().map_err(ApiError::from)?;
     settings.window.opacity = opacity.clamp(0.2, 1.0);
+    db.save_settings(&settings).map_err(ApiError::from)?;
+    Ok(())
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct WindowLayoutPatch {
+    pub split_ratio: Option<f64>,
+    pub left_collapsed: Option<bool>,
+    pub right_collapsed: Option<bool>,
+    pub left_tab: Option<String>,
+    pub calendar_view: Option<String>,
+}
+
+#[tauri::command]
+pub fn save_window_layout(
+    db: State<'_, Arc<Database>>,
+    patch: WindowLayoutPatch,
+) -> Result<(), ApiError> {
+    let mut settings = db.get_settings().map_err(ApiError::from)?;
+    if let Some(r) = patch.split_ratio {
+        settings.window.split_ratio = r.clamp(0.25, 0.75);
+    }
+    if let Some(v) = patch.left_collapsed {
+        settings.window.left_collapsed = v;
+    }
+    if let Some(v) = patch.right_collapsed {
+        settings.window.right_collapsed = v;
+    }
+    if let Some(v) = patch.left_tab {
+        settings.window.left_tab = v;
+    }
+    if let Some(v) = patch.calendar_view {
+        settings.window.calendar_view = v;
+    }
     db.save_settings(&settings).map_err(ApiError::from)?;
     Ok(())
 }
@@ -166,7 +202,7 @@ pub fn set_window_opacity(db: State<'_, Database>, opacity: f64) -> Result<(), A
 #[tauri::command]
 pub fn update_settings(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     push_mgr: State<'_, LocalPushServerManager>,
     settings: AppSettings,
 ) -> Result<AppSettings, ApiError> {
@@ -187,7 +223,7 @@ pub fn update_settings(
 #[tauri::command]
 pub fn regenerate_push_token(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     push_mgr: State<'_, LocalPushServerManager>,
 ) -> Result<String, ApiError> {
     let mut settings = db.get_settings().map_err(ApiError::from)?;
@@ -198,13 +234,13 @@ pub fn regenerate_push_token(
 }
 
 #[tauri::command]
-pub fn list_sources(db: State<'_, Database>) -> Result<Vec<SourceView>, ApiError> {
+pub fn list_sources(db: State<'_, Arc<Database>>) -> Result<Vec<SourceView>, ApiError> {
     db.list_sources().map_err(ApiError::from)
 }
 
 #[tauri::command]
 pub fn create_source(
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     input: CreateSourceInput,
 ) -> Result<SourceView, ApiError> {
     db.create_source(input).map_err(ApiError::from)
@@ -212,7 +248,7 @@ pub fn create_source(
 
 #[tauri::command]
 pub fn update_source(
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     input: UpdateSourceInput,
 ) -> Result<SourceView, ApiError> {
     db.update_source(input).map_err(ApiError::from)
@@ -221,7 +257,7 @@ pub fn update_source(
 #[tauri::command]
 pub fn delete_source(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     id: String,
 ) -> Result<(), ApiError> {
     db.delete_source(&id).map_err(ApiError::from)?;
@@ -232,7 +268,7 @@ pub fn delete_source(
 #[tauri::command]
 pub async fn trigger_source_sync(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, Arc<Database>>,
     http_client: State<'_, reqwest::Client>,
     id: String,
 ) -> Result<SyncReport, ApiError> {

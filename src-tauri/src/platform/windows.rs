@@ -1,20 +1,102 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use tauri::WebviewWindow;
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST,
-    STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
-    WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    FindWindowExW, GetClassNameW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, STYLESTRUCT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, WINDOWPOS,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_STYLECHANGING, WM_WINDOWPOSCHANGING,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::domain::WindowMode;
 
 const SUBCLASS_ID: usize = 0xDC_2026;
 static DESKTOP_MODE_ACTIVE: AtomicBool = AtomicBool::new(true);
-static SUBCLASS_INSTALLED: AtomicBool = AtomicBool::new(false);
+static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Returns true if `hwnd` is the Explorer desktop host elevated during Win+D:
+/// - Win10 / Win11 <=23H2: top-level `WorkerW` containing `SHELLDLL_DefView`
+/// - Win11 24H2+: `Progman` itself (which directly owns `SHELLDLL_DefView`)
+unsafe fn is_desktop_host_window(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let len = GetClassNameW(hwnd, &mut buf);
+    if len <= 0 {
+        return false;
+    }
+    let class_name = String::from_utf16_lossy(&buf[..len as usize]);
+    if class_name != "Progman" && class_name != "WorkerW" {
+        return false;
+    }
+    let def_view_class: Vec<u16> = "SHELLDLL_DefView\0".encode_utf16().collect();
+    let has_def_view = !FindWindowExW(
+        hwnd,
+        HWND::default(),
+        PCWSTR(def_view_class.as_ptr()),
+        PCWSTR::null(),
+    )
+    .unwrap_or_default()
+    .0
+    .is_null();
+    has_def_view || class_name == "Progman"
+}
+
+/// Rainmeter-style foreground hook: keeps the widget visible above the desktop host on Win+D,
+/// and sinks it back to HWND_BOTTOM as soon as a normal application takes foreground.
+unsafe extern "system" fn foreground_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND || !DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let target_raw = MAIN_HWND.load(Ordering::Relaxed);
+    if target_raw == 0 {
+        return;
+    }
+    let target = HWND(target_raw as *mut core::ffi::c_void);
+    if hwnd == target {
+        return;
+    }
+
+    if is_desktop_host_window(hwnd) {
+        // Explorer raised desktop host (Win+D) -> place widget directly above it without stealing focus
+        let _ = SetWindowPos(
+            target,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+        );
+    } else {
+        // Normal app focused -> ensure widget stays at the bottom desktop layer
+        let _ = SetWindowPos(
+            target,
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+        );
+    }
+}
 
 unsafe extern "system" fn desktop_subclass_proc(
     hwnd: HWND,
@@ -28,7 +110,7 @@ unsafe extern "system" fn desktop_subclass_proc(
         WM_WINDOWPOSCHANGING if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) => {
             if lparam.0 != 0 {
                 let pos = &mut *(lparam.0 as *mut WINDOWPOS);
-                // Keep window at desktop z-order even when clicked to type / use IME
+                // Keep window at desktop z-order even when clicked to type / use Chinese IME
                 pos.flags |= SWP_NOZORDER;
             }
         }
@@ -46,9 +128,20 @@ unsafe extern "system" fn desktop_subclass_proc(
 
 pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(), String> {
     let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+    MAIN_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+
     unsafe {
-        if !SUBCLASS_INSTALLED.swap(true, Ordering::SeqCst) {
+        if !HOOKS_INSTALLED.swap(true, Ordering::SeqCst) {
             let _ = SetWindowSubclass(hwnd, Some(desktop_subclass_proc), SUBCLASS_ID, 0);
+            let _ = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(foreground_event_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
             let exclude = BOOL::from(true);
             let _ = DwmSetWindowAttribute(
                 hwnd,

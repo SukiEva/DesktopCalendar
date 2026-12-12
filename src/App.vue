@@ -26,6 +26,7 @@ import {
   listTodos,
   onTodosChanged,
   onWindowModeChanged,
+  saveWindowLayout,
   setWindowLocked,
   setWindowMode,
   setWindowOpacity,
@@ -147,9 +148,39 @@ function startResize(e: MouseEvent) {
   const onUp = () => {
     window.removeEventListener('mousemove', onMove);
     window.removeEventListener('mouseup', onUp);
+    void saveWindowLayout({ split_ratio: splitRatio.value });
   };
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
+}
+
+function selectLeftTab(tab: 'quadrant' | 'list') {
+  leftTab.value = tab;
+  leftCollapsed.value = false;
+  void saveWindowLayout({ left_tab: tab, left_collapsed: false });
+}
+
+function selectCalendarMode(mode: 'month' | 'week') {
+  calendarMode.value = mode;
+  void saveWindowLayout({ calendar_view: mode });
+}
+
+function toggleLeftCollapse() {
+  leftCollapsed.value = !leftCollapsed.value;
+  if (leftCollapsed.value && rightCollapsed.value) rightCollapsed.value = false;
+  void saveWindowLayout({
+    left_collapsed: leftCollapsed.value,
+    right_collapsed: rightCollapsed.value,
+  });
+}
+
+function toggleRightCollapse() {
+  rightCollapsed.value = !rightCollapsed.value;
+  if (leftCollapsed.value && rightCollapsed.value) leftCollapsed.value = false;
+  void saveWindowLayout({
+    left_collapsed: leftCollapsed.value,
+    right_collapsed: rightCollapsed.value,
+  });
 }
 </script>
 
@@ -176,7 +207,7 @@ function startResize(e: MouseEvent) {
                 ? 'bg-sky-500/30 text-sky-100'
                 : 'text-slate-400 hover:text-slate-200'
             "
-            @click="leftTab = 'quadrant'; leftCollapsed = false"
+            @click="selectLeftTab('quadrant')"
           >
             <LayoutGrid class="h-3 w-3" />
             <span>四象限</span>
@@ -189,7 +220,7 @@ function startResize(e: MouseEvent) {
                 ? 'bg-sky-500/30 text-sky-100'
                 : 'text-slate-400 hover:text-slate-200'
             "
-            @click="leftTab = 'list'; leftCollapsed = false"
+            @click="selectLeftTab('list')"
           >
             <ListTodo class="h-3 w-3" />
             <span>列表</span>
@@ -253,7 +284,7 @@ function startResize(e: MouseEvent) {
             type="button"
             class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
             :title="leftCollapsed ? '展开左栏' : '折叠左栏'"
-            @click="leftCollapsed = !leftCollapsed; if (leftCollapsed && rightCollapsed) rightCollapsed = false"
+            @click="toggleLeftCollapse"
           >
             <PanelLeftOpen v-if="leftCollapsed" class="h-3.5 w-3.5" />
             <PanelLeftClose v-else class="h-3.5 w-3.5" />
@@ -262,7 +293,7 @@ function startResize(e: MouseEvent) {
             type="button"
             class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
             :title="rightCollapsed ? '展开日历栏' : '折叠日历栏'"
-            @click="rightCollapsed = !rightCollapsed; if (leftCollapsed && rightCollapsed) leftCollapsed = false"
+            @click="toggleRightCollapse"
           >
             <PanelRightOpen v-if="rightCollapsed" class="h-3.5 w-3.5" />
             <PanelRightClose v-else class="h-3.5 w-3.5" />
@@ -306,8 +337,9 @@ function startResize(e: MouseEvent) {
 
       <div v-if="!rightCollapsed" class="min-h-0 min-w-0 flex-1 overflow-hidden">
         <CalendarView
-          v-model:mode="calendarMode"
+          :mode="calendarMode"
           :todos="todos"
+          @update:mode="selectCalendarMode"
           @create="handleCreate"
           @reschedule="handleReschedule"
           @edit="editingTodo = $event"

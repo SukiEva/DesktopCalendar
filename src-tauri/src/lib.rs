@@ -5,12 +5,13 @@ pub mod platform;
 pub mod server;
 pub mod sync;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::db::Database;
@@ -40,8 +41,10 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
-            let db = Database::open(&data_dir.join("data.db"))
-                .expect("failed to initialize sqlite database");
+            let db = Arc::new(
+                Database::open(&data_dir.join("data.db"))
+                    .expect("failed to initialize sqlite database"),
+            );
 
             let settings = db.get_settings().unwrap_or_default();
             let now = Utc::now().timestamp();
@@ -53,15 +56,66 @@ pub fn run() {
                 .build()
                 .expect("failed to build reqwest client");
             let push_mgr = LocalPushServerManager::new();
-            push_mgr.reconfigure(app.handle().clone(), &settings.local_push);
 
             app.manage(db);
             app.manage(http_client);
+            push_mgr.reconfigure(app.handle().clone(), &settings.local_push);
             app.manage(push_mgr);
 
             if let Some(window) = app.get_webview_window("main") {
+                // Restore saved size & position (clamped to available monitor bounds)
+                let w = settings.window.width.max(420);
+                let h = settings.window.height.max(420);
+                let _ = window.set_size(PhysicalSize::new(w, h));
+                if let (Some(x), Some(y)) = (settings.window.x, settings.window.y) {
+                    let mut target_x = x;
+                    let mut target_y = y;
+                    if let Ok(monitors) = window.available_monitors() {
+                        let visible_on_any = monitors.iter().any(|m| {
+                            let pos = m.position();
+                            let sz = m.size();
+                            target_x >= pos.x - (w as i32 / 2)
+                                && target_x <= pos.x + sz.width as i32 - 80
+                                && target_y >= pos.y
+                                && target_y <= pos.y + sz.height as i32 - 80
+                        });
+                        if !visible_on_any {
+                            if let Ok(Some(primary)) = window.primary_monitor() {
+                                let p = primary.position();
+                                target_x = p.x + 60;
+                                target_y = p.y + 60;
+                            }
+                        }
+                    }
+                    let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+                }
+
                 let _ = platform::apply_window_mode(&window, settings.window.mode);
                 let _ = window.set_resizable(!settings.window.locked);
+
+                // Persist moved/resized bounds automatically
+                let win_handle = app.handle().clone();
+                window.on_window_event(move |event| match event {
+                    WindowEvent::Moved(pos) => {
+                        let db = win_handle.state::<Arc<Database>>();
+                        if let Ok(mut s) = db.get_settings() {
+                            s.window.x = Some(pos.x);
+                            s.window.y = Some(pos.y);
+                            let _ = db.save_settings(&s);
+                        }
+                    }
+                    WindowEvent::Resized(size) => {
+                        if size.width >= 420 && size.height >= 420 {
+                            let db = win_handle.state::<Arc<Database>>();
+                            if let Ok(mut s) = db.get_settings() {
+                                s.window.width = size.width;
+                                s.window.height = size.height;
+                                let _ = db.save_settings(&s);
+                            }
+                        }
+                    }
+                    _ => {}
+                });
             }
 
             // System tray icon & menu
@@ -94,6 +148,17 @@ pub fn run() {
                         let _ = commands::toggle_window_mode_internal(tray.app_handle());
                     }
                 });
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(tray_img) =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))
+                {
+                    tray_builder = tray_builder.icon_templated(tray_img);
+                } else if let Some(icon) = app.default_window_icon().cloned() {
+                    tray_builder = tray_builder.icon(icon);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(icon);
             }
@@ -108,7 +173,7 @@ pub fn run() {
                 let mut interval = tokio::time::interval(Duration::from_secs(30));
                 loop {
                     interval.tick().await;
-                    let db = handle.state::<Database>();
+                    let db = handle.state::<Arc<Database>>();
                     if let Ok(changed) = db.auto_complete_ended_meetings(Utc::now().timestamp()) {
                         if changed > 0 {
                             let _ = handle.emit(
@@ -126,7 +191,7 @@ pub fn run() {
                 let mut interval = tokio::time::interval(Duration::from_secs(15));
                 loop {
                     interval.tick().await;
-                    let db = reminder_handle.state::<Database>();
+                    let db = reminder_handle.state::<Arc<Database>>();
                     if let Ok(due_list) = db.pop_due_reminders(Utc::now().timestamp()) {
                         for todo in due_list {
                             let prefix = match todo.kind {
@@ -157,7 +222,7 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     let now = Utc::now().timestamp();
-                    let db = sync_handle.state::<Database>();
+                    let db = sync_handle.state::<Arc<Database>>();
                     let client = sync_handle.state::<reqwest::Client>().inner().clone();
                     let Ok(sources) = db.list_sources() else {
                         continue;
@@ -207,6 +272,7 @@ pub fn run() {
             commands::toggle_window_mode,
             commands::set_window_locked,
             commands::set_window_opacity,
+            commands::save_window_layout,
             commands::list_sources,
             commands::create_source,
             commands::update_source,

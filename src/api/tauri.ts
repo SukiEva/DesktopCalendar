@@ -123,12 +123,16 @@ function createSeedPreviewTodos(): Todo[] {
     },
     {
       id: 'preview-2',
-      title: '提交 Q4 架构文档',
+      title: '提交 Q4 架构文档（跨 3 天示例）',
       notes: '',
       kind: 'task',
       important: true,
       urgent: false,
-      schedule: { kind: 'all_day', start_date: tomorrowStr, end_date: tomorrowStr },
+      schedule: {
+        kind: 'all_day',
+        start_date: tomorrowStr,
+        end_date: formatLocalDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3)),
+      },
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -287,6 +291,22 @@ export async function setWindowOpacity(opacity: number): Promise<void> {
     return;
   }
   previewSettings.window.opacity = opacity;
+}
+
+export interface WindowLayoutPatch {
+  split_ratio?: number;
+  left_collapsed?: boolean;
+  right_collapsed?: boolean;
+  left_tab?: 'quadrant' | 'list';
+  calendar_view?: 'month' | 'week';
+}
+
+export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('save_window_layout', { patch });
+    return;
+  }
+  Object.assign(previewSettings.window, patch);
 }
 
 export async function updateSettings(settings: AppSettings): Promise<AppSettings> {
