@@ -1,7 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --claude-bg: 247, 245, 240;
+  --claude-surface: #ffffff;
+  --claude-recessed: #eeebe3;
+  --claude-border: rgba(112, 104, 92, 0.16);
+  --claude-ink: #24221f;
+  --claude-muted: #767168;
+  --claude-accent: #d97757;
+  --claude-accent-hover: #c56444;
 }
 
 html,
@@ -11,11 +19,20 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+}
+
+.font-editorial {
+  font-family: "New York", "Iowan Old Style", "Songti SC", "STSong", Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -23,10 +40,10 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(118, 113, 104, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(118, 113, 104, 0.42);
 }

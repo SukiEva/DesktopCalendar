@@ -180,29 +180,29 @@ function sourceTypeLabel(t: SourceType): string {
 <template>
   <div
     v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1E1C]/35 p-4 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-white/15 bg-slate-900 p-4 shadow-2xl">
-      <header class="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
+    <div class="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-[#DFDBD0] bg-[#FAF9F5] p-5 text-[#24221F] shadow-2xl">
+      <header class="mb-4 flex items-center justify-between border-b border-[#E7E3D9] pb-3">
         <div class="flex items-center gap-3">
-          <div class="flex items-center gap-1.5">
-            <Webhook class="h-4 w-4 text-sky-400" />
-            <h3 class="text-sm font-semibold text-slate-100">设置</h3>
+          <div class="flex items-center gap-2">
+            <Webhook class="h-4 w-4 text-[#D97757]" />
+            <h3 class="font-editorial text-base font-semibold text-[#1F1E1C]">设置</h3>
           </div>
-          <div class="flex rounded-lg bg-slate-950/80 p-0.5 text-[11px]">
+          <div class="flex rounded-xl bg-[#ECE8DF] p-0.5 text-[11px]">
             <button
               type="button"
-              class="rounded-md px-2.5 py-0.5 transition"
-              :class="activeTab === 'sources' ? 'bg-sky-500/30 text-sky-100' : 'text-slate-400'"
+              class="rounded-lg px-2.5 py-1 font-medium transition"
+              :class="activeTab === 'sources' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
               @click="activeTab = 'sources'; message = ''"
             >
               外部来源与接口
             </button>
             <button
               type="button"
-              class="rounded-md px-2.5 py-0.5 transition"
-              :class="activeTab === 'general' ? 'bg-sky-500/30 text-sky-100' : 'text-slate-400'"
+              class="rounded-lg px-2.5 py-1 font-medium transition"
+              :class="activeTab === 'general' ? 'bg-white text-[#1F1E1C] shadow-xs' : 'text-[#6F6B63]'"
               @click="activeTab = 'general'; message = ''"
             >
               常规与提醒
@@ -211,7 +211,7 @@ function sourceTypeLabel(t: SourceType): string {
         </div>
         <button
           type="button"
-          class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+          class="rounded-lg p-1 text-[#7D786F] transition hover:bg-black/5 hover:text-[#1F1E1C]"
           @click="emit('close')"
         >
           <X class="h-4 w-4" />
@@ -220,12 +220,12 @@ function sourceTypeLabel(t: SourceType): string {
 
       <div v-if="activeTab === 'sources'" class="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-xs">
         <!-- External Sources List -->
-        <section class="space-y-2">
+        <section class="space-y-2.5">
           <div class="flex items-center justify-between">
-            <h4 class="font-medium text-slate-200">已配置来源（单向流入）</h4>
+            <h4 class="font-semibold text-[#3B3834]">已配置来源（单向流入）</h4>
             <button
               type="button"
-              class="flex items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-sky-200 hover:bg-sky-500/30"
+              class="flex items-center gap-1 rounded-xl bg-[#D97757] px-2.5 py-1 font-medium text-white transition hover:bg-[#C56444]"
               @click="showAddForm = !showAddForm"
             >
               <Plus class="h-3.5 w-3.5" />
@@ -235,7 +235,7 @@ function sourceTypeLabel(t: SourceType): string {
 
           <form
             v-if="showAddForm"
-            class="space-y-2 rounded-xl border border-sky-400/30 bg-slate-950/60 p-3"
+            class="space-y-2.5 rounded-xl border border-[#D97757]/35 bg-white p-3"
             @submit.prevent="handleAddSource"
           >
             <div class="grid grid-cols-2 gap-2">
@@ -244,11 +244,11 @@ function sourceTypeLabel(t: SourceType): string {
                 type="text"
                 required
                 placeholder="来源名称（如 Outlook 日历）"
-                class="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-400"
+                class="rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
               />
               <select
                 v-model="newType"
-                class="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-400"
+                class="rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
               >
                 <option value="ics">通用 ICS 订阅（Outlook / Google）</option>
                 <option value="http_pull">自定义 HTTP 拉取（JSON）</option>
@@ -266,14 +266,14 @@ function sourceTypeLabel(t: SourceType): string {
                     ? 'https://.../calendar.ics'
                     : 'https://your-api.example.com/todos'
                 "
-                class="flex-1 rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-400"
+                class="flex-1 rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1.5 text-[#24221F] outline-none focus:border-[#D97757]"
               />
               <input
                 v-model.number="newPollMinutes"
                 type="number"
                 min="1"
                 max="1440"
-                class="w-20 rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-slate-100 outline-none"
+                class="w-20 rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2 py-1.5 text-[#24221F] outline-none"
                 title="轮询周期（分钟）"
               />
             </div>
@@ -281,39 +281,39 @@ function sourceTypeLabel(t: SourceType): string {
             <div class="flex justify-end gap-2">
               <button
                 type="button"
-                class="rounded-lg px-2.5 py-1 text-slate-400 hover:bg-white/10"
+                class="rounded-xl px-2.5 py-1 text-[#6F6B63] hover:bg-black/5"
                 @click="showAddForm = false"
               >
                 取消
               </button>
               <button
                 type="submit"
-                class="rounded-lg bg-sky-500 px-3 py-1 font-medium text-slate-950 hover:bg-sky-400"
+                class="rounded-xl bg-[#D97757] px-3 py-1 font-medium text-white hover:bg-[#C56444]"
               >
                 创建
               </button>
             </div>
           </form>
 
-          <ul class="space-y-1.5">
+          <ul class="space-y-2">
             <li
               v-for="src in sources"
               :key="src.id"
-              class="rounded-xl border border-white/10 bg-slate-950/50 p-2.5"
+              class="rounded-xl border border-[#E7E3D9] bg-white p-3 shadow-[0_1px_2px_rgba(36,34,31,0.03)]"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
-                    <span class="font-medium text-slate-100">{{ src.name }}</span>
-                    <span class="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    <span class="font-semibold text-[#24221F]">{{ src.name }}</span>
+                    <span class="rounded-md bg-[#ECE8DF] px-1.5 py-0.5 text-[10px] font-medium text-[#57534C]">
                       {{ sourceTypeLabel(src.source_type) }}
                     </span>
-                    <span class="font-mono text-[10px] text-slate-500">{{ src.id }}</span>
+                    <span class="font-mono text-[10px] text-[#9A948A]">{{ src.id }}</span>
                   </div>
-                  <p v-if="src.last_sync_error" class="mt-1 text-[11px] text-rose-300">
+                  <p v-if="src.last_sync_error" class="mt-1 text-[11px] text-[#C5503B]">
                     错误：{{ src.last_sync_error }}
                   </p>
-                  <p v-else-if="src.last_sync_at" class="mt-1 text-[11px] text-slate-400">
+                  <p v-else-if="src.last_sync_at" class="tabular-nums mt-1 text-[11px] text-[#8C877E]">
                     最近同步：{{ new Date(src.last_sync_at * 1000).toLocaleString() }}
                   </p>
                 </div>
@@ -323,7 +323,7 @@ function sourceTypeLabel(t: SourceType): string {
                     v-if="src.source_type !== 'local_push'"
                     type="button"
                     :disabled="syncingId === src.id"
-                    class="rounded-lg bg-white/5 p-1.5 text-slate-300 hover:bg-white/10 disabled:opacity-50"
+                    class="rounded-lg border border-[#E7E3D9] bg-[#FAF9F5] p-1.5 text-[#57534C] hover:bg-[#ECE8DF] disabled:opacity-50"
                     title="立即同步"
                     @click="handleSyncNow(src.id)"
                   >
@@ -331,11 +331,11 @@ function sourceTypeLabel(t: SourceType): string {
                   </button>
                   <button
                     type="button"
-                    class="rounded-lg px-2 py-1 text-[11px]"
+                    class="rounded-lg px-2 py-1 text-[11px] font-medium"
                     :class="
                       src.enabled
-                        ? 'bg-emerald-500/20 text-emerald-200'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-[#5B8A72]/15 text-[#355D49]'
+                        : 'bg-[#ECE8DF] text-[#7D786F]'
                     "
                     @click="handleToggleEnabled(src)"
                   >
@@ -343,7 +343,7 @@ function sourceTypeLabel(t: SourceType): string {
                   </button>
                   <button
                     type="button"
-                    class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    class="rounded-lg p-1.5 text-[#9A948A] hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
                     title="删除来源"
                     @click="handleDeleteSource(src.id)"
                   >
@@ -354,7 +354,7 @@ function sourceTypeLabel(t: SourceType): string {
             </li>
           </ul>
 
-          <p v-if="message" class="rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-sky-200">
+          <p v-if="message" class="rounded-xl bg-[#D97757]/12 px-3 py-2 text-[#A94D30]">
             {{ message }}
           </p>
         </section>
@@ -362,22 +362,22 @@ function sourceTypeLabel(t: SourceType): string {
         <!-- Local HTTP Push Server -->
         <section
           v-if="settings"
-          class="space-y-2 rounded-xl border border-white/10 bg-slate-950/50 p-3"
+          class="space-y-2.5 rounded-xl border border-[#E7E3D9] bg-white p-3.5"
         >
           <div class="flex items-center justify-between">
             <div>
-              <h4 class="font-medium text-slate-200">本机 HTTP 推送服务（127.0.0.1）</h4>
-              <p class="text-[11px] text-slate-400">
+              <h4 class="font-semibold text-[#24221F]">本机 HTTP 推送服务（127.0.0.1）</h4>
+              <p class="text-[11px] text-[#7D786F]">
                 允许本地脚本、自动化工具或 AI Agent 直接向本机推送待办（默认关闭）
               </p>
             </div>
             <button
               type="button"
-              class="rounded-lg px-3 py-1 font-medium transition"
+              class="rounded-xl px-3 py-1 font-medium transition"
               :class="
                 settings.local_push.enabled
-                  ? 'bg-emerald-500/25 text-emerald-200'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  ? 'bg-[#5B8A72]/16 text-[#2F5542]'
+                  : 'bg-[#ECE8DF] text-[#57534C] hover:bg-[#E2DDD2]'
               "
               @click="handleToggleLocalPush"
             >
@@ -387,27 +387,27 @@ function sourceTypeLabel(t: SourceType): string {
 
           <div class="space-y-1.5 pt-1 text-[11px]">
             <div class="flex items-center gap-2">
-              <span class="text-slate-400">地址：</span>
-              <code class="rounded bg-slate-900 px-1.5 py-0.5 text-sky-300">
+              <span class="text-[#7D786F]">地址：</span>
+              <code class="rounded-md bg-[#F4F1EA] px-2 py-0.5 font-mono text-[#B85838]">
                 http://127.0.0.1:{{ settings.local_push.port }}/api/v1
               </code>
             </div>
             <div class="flex items-center gap-2">
-              <span class="text-slate-400">Token：</span>
-              <code class="flex-1 truncate rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+              <span class="text-[#7D786F]">Token：</span>
+              <code class="flex-1 truncate rounded-md bg-[#F4F1EA] px-2 py-0.5 font-mono text-[#4F4B45]">
                 {{ settings.local_push.token }}
               </code>
               <button
                 type="button"
-                class="rounded bg-white/5 px-2 py-0.5 text-slate-300 hover:bg-white/10"
+                class="rounded-lg border border-[#E2DDD2] bg-[#FAF9F5] px-2 py-0.5 text-[#57534C] hover:bg-[#ECE8DF]"
                 @click="copyToken"
               >
-                <Check v-if="copiedToken" class="inline h-3 w-3 text-emerald-300" />
+                <Check v-if="copiedToken" class="inline h-3 w-3 text-[#3F6B55]" />
                 <Copy v-else class="inline h-3 w-3" />
               </button>
               <button
                 type="button"
-                class="rounded bg-white/5 px-2 py-0.5 text-slate-300 hover:bg-white/10"
+                class="rounded-lg border border-[#E2DDD2] bg-[#FAF9F5] px-2 py-0.5 text-[#57534C] hover:bg-[#ECE8DF]"
                 @click="handleRegenerateToken"
               >
                 重置
@@ -422,37 +422,37 @@ function sourceTypeLabel(t: SourceType): string {
         v-else-if="settings"
         class="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 text-xs"
       >
-        <section class="space-y-3 rounded-xl border border-white/10 bg-slate-950/50 p-3">
-          <h4 class="font-medium text-slate-200">桌面与启动</h4>
+        <section class="space-y-3 rounded-xl border border-[#E7E3D9] bg-white p-3.5">
+          <h4 class="font-semibold text-[#24221F]">桌面与启动</h4>
 
           <label class="flex cursor-pointer items-center justify-between">
-            <span class="text-slate-300">开机自动启动</span>
+            <span class="text-[#4F4B45]">开机自动启动</span>
             <input
               v-model="settings.general.autostart"
               type="checkbox"
-              class="accent-sky-400"
+              class="accent-[#D97757]"
             />
           </label>
 
           <div class="flex items-center justify-between gap-3">
-            <span class="text-slate-300">切换浮起 / 嵌入桌面快捷键</span>
+            <span class="text-[#4F4B45]">切换浮起 / 嵌入桌面快捷键</span>
             <input
               v-model="settings.general.global_shortcut"
               type="text"
               placeholder="CmdOrCtrl+Shift+D"
-              class="w-48 rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-sky-400"
+              class="w-48 rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1 font-mono text-[11px] text-[#24221F] outline-none focus:border-[#D97757]"
             />
           </div>
         </section>
 
-        <section class="space-y-3 rounded-xl border border-white/10 bg-slate-950/50 p-3">
-          <h4 class="font-medium text-slate-200">默认提醒提前量（仅对定时排期生效）</h4>
+        <section class="space-y-3 rounded-xl border border-[#E7E3D9] bg-white p-3.5">
+          <h4 class="font-semibold text-[#24221F]">默认提醒提前量（仅对定时排期生效）</h4>
 
           <div class="flex items-center justify-between gap-3">
-            <span class="text-slate-300">新建会议默认提醒</span>
+            <span class="text-[#4F4B45]">新建会议默认提醒</span>
             <select
               v-model="settings.reminders.default_meeting_minutes"
-              class="w-40 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-slate-100 outline-none focus:border-sky-400"
+              class="w-40 rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1 text-[#24221F] outline-none focus:border-[#D97757]"
             >
               <option v-for="opt in REMIND_OPTIONS" :key="String(opt.value)" :value="opt.value">
                 {{ opt.label }}
@@ -461,10 +461,10 @@ function sourceTypeLabel(t: SourceType): string {
           </div>
 
           <div class="flex items-center justify-between gap-3">
-            <span class="text-slate-300">新建任务默认提醒</span>
+            <span class="text-[#4F4B45]">新建任务默认提醒</span>
             <select
               v-model="settings.reminders.default_task_minutes"
-              class="w-40 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-slate-100 outline-none focus:border-sky-400"
+              class="w-40 rounded-xl border border-[#E2DDD2] bg-[#FAF9F5] px-2.5 py-1 text-[#24221F] outline-none focus:border-[#D97757]"
             >
               <option v-for="opt in REMIND_OPTIONS" :key="String(opt.value)" :value="opt.value">
                 {{ opt.label }}
@@ -473,14 +473,14 @@ function sourceTypeLabel(t: SourceType): string {
           </div>
         </section>
 
-        <p v-if="message" class="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-emerald-200">
+        <p v-if="message" class="rounded-xl bg-[#5B8A72]/15 px-3 py-2 text-[#2F5542]">
           {{ message }}
         </p>
 
         <div class="flex justify-end">
           <button
             type="button"
-            class="rounded-lg bg-sky-500 px-3.5 py-1.5 font-medium text-slate-950 hover:bg-sky-400"
+            class="rounded-xl bg-[#D97757] px-4 py-1.5 font-medium text-white shadow-xs transition hover:bg-[#C56444]"
             @click="handleSaveGeneralSettings"
           >
             保存设置

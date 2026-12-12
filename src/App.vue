@@ -51,7 +51,7 @@ const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week'>('month');
 const windowMode = ref<WindowMode>('desktop');
 const locked = ref(false);
-const opacity = ref(0.92);
+const opacity = ref(0.95);
 const leftCollapsed = ref(false);
 const rightCollapsed = ref(false);
 const splitRatio = ref(0.46);
@@ -192,79 +192,85 @@ function toggleRightCollapse() {
 
 <template>
   <div
-    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/15 shadow-2xl backdrop-blur-xl transition-colors"
-    :style="{ backgroundColor: `rgba(15, 23, 42, ${opacity})` }"
+    class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[#DFDBD0] text-[#24221F] shadow-[0_18px_50px_rgba(36,34,31,0.14)] backdrop-blur-xl transition-colors"
+    :style="{ backgroundColor: `rgba(247, 245, 240, ${opacity})` }"
   >
-    <!-- Top Window Bar -->
+    <!-- Claude-inspired Warm Minimal Top Bar -->
     <header
-      class="flex h-10 shrink-0 items-center justify-between border-b border-white/10 px-3"
+      class="flex h-12 shrink-0 items-center justify-between border-b border-[#E7E3D9] px-4"
       :data-tauri-drag-region="locked ? undefined : true"
     >
-      <div class="flex items-center gap-2">
-        <Calendar class="h-4 w-4 text-sky-400" />
-        <span class="text-xs font-semibold tracking-wide text-slate-100">DesktopCalendar</span>
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2">
+          <div class="flex h-6 w-6 items-center justify-center rounded-lg bg-[#D97757]/15 text-[#D97757]">
+            <Calendar class="h-3.5 w-3.5" />
+          </div>
+          <span class="font-editorial text-[15px] font-semibold tracking-tight text-[#1F1E1C]">
+            DesktopCalendar
+          </span>
+        </div>
 
-        <div class="ml-2 flex rounded-lg bg-slate-950/60 p-0.5 text-[11px]">
+        <div class="flex rounded-xl bg-[#ECE8DF] p-0.5 text-xs">
           <button
             type="button"
-            class="flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+            class="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 font-medium transition"
             :class="
               leftTab === 'quadrant'
-                ? 'bg-sky-500/30 text-sky-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
+                : 'text-[#6F6B63] hover:text-[#24221F]'
             "
             @click="selectLeftTab('quadrant')"
           >
-            <LayoutGrid class="h-3 w-3" />
+            <LayoutGrid class="h-3.5 w-3.5" />
             <span>四象限</span>
           </button>
           <button
             type="button"
-            class="flex items-center gap-1 rounded-md px-2 py-0.5 transition"
+            class="flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 font-medium transition"
             :class="
               leftTab === 'list'
-                ? 'bg-sky-500/30 text-sky-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-[#1F1E1C] shadow-[0_1px_2px_rgba(36,34,31,0.08)]'
+                : 'text-[#6F6B63] hover:text-[#24221F]'
             "
             @click="selectLeftTab('list')"
           >
-            <ListTodo class="h-3 w-3" />
+            <ListTodo class="h-3.5 w-3.5" />
             <span>列表</span>
           </button>
         </div>
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-slate-300">
-        <label class="flex items-center gap-1.5 text-[11px] text-slate-400" title="背景透明度">
+      <div class="flex items-center gap-2 text-xs text-[#6F6B63]">
+        <label class="flex items-center gap-1.5 text-[11px]" title="背景透明度">
           <span>透明</span>
           <input
             type="range"
-            min="0.35"
+            min="0.45"
             max="1"
             step="0.02"
             :value="opacity"
-            class="h-1 w-16 accent-sky-400"
+            class="h-1 w-14 cursor-pointer accent-[#D97757]"
             @input="handleOpacityChange"
           />
         </label>
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10 hover:text-slate-100"
+          class="flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium text-[#57534C] transition hover:border-[#E2DDD2] hover:bg-white/80 hover:text-[#1F1E1C]"
           title="打开设置（外部来源、常规与提醒）"
           @click="sourcesOpen = true"
         >
-          <Settings class="h-3.5 w-3.5 text-sky-400" />
+          <Settings class="h-3.5 w-3.5 text-[#D97757]" />
           <span>设置</span>
         </button>
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition"
+          class="flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
           :class="
             windowMode === 'floating'
-              ? 'bg-amber-500/25 text-amber-200'
-              : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              ? 'border-[#D97757]/35 bg-[#D97757]/12 text-[#B85838]'
+              : 'border-[#E2DDD2] bg-white/70 text-[#57534C] hover:bg-white hover:text-[#1F1E1C]'
           "
           :title="windowMode === 'desktop' ? '当前已嵌入桌面，点击浮起置顶' : '当前浮起置顶，点击钉回桌面'"
           @click="handleToggleWindowMode"
@@ -277,7 +283,11 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="rounded-lg p-1.5 transition"
-          :class="locked ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:bg-white/10 hover:text-slate-100'"
+          :class="
+            locked
+              ? 'bg-[#D97757]/15 text-[#B85838]'
+              : 'text-[#767168] hover:bg-white/80 hover:text-[#1F1E1C]'
+          "
           :title="locked ? '已锁定位置，点击解锁' : '锁定窗口位置'"
           @click="handleToggleLocked"
         >
@@ -285,10 +295,10 @@ function toggleRightCollapse() {
           <Unlock v-else class="h-3.5 w-3.5" />
         </button>
 
-        <div class="flex items-center gap-0.5 border-l border-white/10 pl-1.5">
+        <div class="flex items-center gap-0.5 border-l border-[#E2DDD2] pl-1.5">
           <button
             type="button"
-            class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
             :title="leftCollapsed ? '展开左栏' : '折叠左栏'"
             @click="toggleLeftCollapse"
           >
@@ -297,7 +307,7 @@ function toggleRightCollapse() {
           </button>
           <button
             type="button"
-            class="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100"
+            class="rounded-lg p-1 text-[#767168] transition hover:bg-white/80 hover:text-[#1F1E1C]"
             :title="rightCollapsed ? '展开日历栏' : '折叠日历栏'"
             @click="toggleRightCollapse"
           >
@@ -309,7 +319,7 @@ function toggleRightCollapse() {
     </header>
 
     <!-- Main Split Pane -->
-    <main class="flex min-h-0 flex-1 overflow-hidden p-3">
+    <main class="flex min-h-0 flex-1 overflow-hidden p-3.5">
       <div
         v-if="!leftCollapsed"
         class="min-h-0 min-w-0 overflow-hidden"
@@ -336,7 +346,7 @@ function toggleRightCollapse() {
 
       <div
         v-if="!leftCollapsed && !rightCollapsed"
-        class="mx-2 w-1 shrink-0 cursor-col-resize rounded-full bg-white/10 transition hover:bg-sky-400/60"
+        class="mx-2.5 w-1 shrink-0 cursor-col-resize rounded-full bg-[#E5E0D5] transition hover:bg-[#D97757]/60"
         title="拖动调节分栏比例"
         @mousedown.prevent="startResize"
       />
