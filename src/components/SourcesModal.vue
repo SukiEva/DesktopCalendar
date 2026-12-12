@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   Bell,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Globe,
+  Info,
   Monitor,
   Moon,
   Palette,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -17,9 +21,11 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
+import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import {
   BUILTIN_ICS_PRESETS,
   FEATURED_ICS_PRESETS,
@@ -34,14 +40,22 @@ import {
   getThemePresetName,
 } from '@/themes/presets';
 import {
+  APP_VERSION,
+  GITHUB_ISSUES_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_URL,
+  checkForUpdates,
   createSource,
   deleteSource,
   getSettings,
+  importLocalFile,
   listSources,
+  openExternalUrl,
   regeneratePushToken,
   triggerSourceSync,
   updateSettings,
   updateSource,
+  type UpdateCheckResult,
 } from '@/api/tauri';
 import {
   sourceShowsInTodos,
@@ -70,7 +84,7 @@ const emit = defineEmits<{
   'update:locale': [locale: Locale];
 }>();
 
-type SettingsTab = 'general' | 'appearance' | 'reminders' | 'sources' | 'push';
+type SettingsTab = 'general' | 'appearance' | 'reminders' | 'sources' | 'push' | 'about';
 
 const activeTab = ref<SettingsTab>('general');
 const sources = ref<SourceView[]>([]);
@@ -82,14 +96,23 @@ const icsPresetSearch = ref('');
 const copiedToken = ref(false);
 const copiedMcp = ref(false);
 const apiSnippetTab = ref<'mcp' | 'http'>('mcp');
+const checkingUpdate = ref(false);
+const updateResult = ref<UpdateCheckResult | null>(null);
+const updateError = ref(false);
 const toast = ref('');
 let toastTimer: number | null = null;
 
 // New source form
 const showAddForm = ref(false);
+const importInputRef = ref<HTMLInputElement | null>(null);
+const importingFile = ref(false);
+const editingSourceId = ref<string | null>(null);
+const editingSourceName = ref('');
+const renameInputRef = ref<HTMLInputElement[] | null>(null);
 const newName = ref('');
 const newType = ref<SourceType>('ics');
 const newUrl = ref('');
+const newAutoSync = ref(true);
 const newPollMinutes = ref(15);
 
 const NAV_ITEMS = computed<
@@ -129,6 +152,12 @@ const NAV_ITEMS = computed<
     label: t('settings.tab.push'),
     title: t('settings.tab.pushTitle'),
     subtitle: t('settings.tab.pushSub'),
+  },
+  {
+    id: 'about',
+    label: t('settings.tab.about'),
+    title: t('settings.tab.about'),
+    subtitle: t('settings.tab.aboutSub'),
   },
 ]);
 
@@ -285,12 +314,13 @@ async function handleAddSource() {
   await createSource({
     name: newName.value.trim(),
     source_type: newType.value,
-    enabled: true,
+    enabled: newAutoSync.value,
     config_json: config,
   });
 
   newName.value = '';
   newUrl.value = '';
+  newAutoSync.value = true;
   showAddForm.value = false;
   await loadAll();
   emit('synced');
@@ -321,6 +351,31 @@ async function handleDeleteSource(id: string) {
   await loadAll();
   emit('synced');
   showToast(t('toast.sourceDeleted'));
+}
+
+async function startRenameSource(src: SourceView) {
+  editingSourceId.value = src.id;
+  editingSourceName.value = src.name;
+  await nextTick();
+  const el = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : null;
+  el?.focus();
+  el?.select();
+}
+
+function cancelRenameSource() {
+  editingSourceId.value = null;
+  editingSourceName.value = '';
+}
+
+async function commitRenameSource(src: SourceView) {
+  if (editingSourceId.value !== src.id) return;
+  const next = editingSourceName.value.trim();
+  editingSourceId.value = null;
+  editingSourceName.value = '';
+  if (!next || next === src.name) return;
+  await updateSource({ id: src.id, name: next });
+  await loadAll();
+  showToast(t('toast.sourceRenamed'));
 }
 
 async function handleSyncNow(id: string) {
@@ -397,8 +452,15 @@ async function handleSubscribePreset(preset: BuiltinIcsPreset) {
   }
 }
 
-function sourceTypeLabel(tpe: SourceType): string {
-  switch (tpe) {
+function isLocalImportSource(src: SourceView): boolean {
+  return Boolean(src.config_json?.local_import);
+}
+
+function sourceTypeLabel(src: SourceView): string {
+  if (isLocalImportSource(src)) {
+    return t('settings.badgeLocalImport');
+  }
+  switch (src.source_type) {
     case 'ics':
       return t('settings.badgeIcs');
     case 'http_pull':
@@ -408,8 +470,71 @@ function sourceTypeLabel(tpe: SourceType): string {
   }
 }
 
+function triggerLocalImportPicker() {
+  importInputRef.value?.click();
+}
+
+async function handleLocalFileSelected(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || importingFile.value) return;
+
+  const lower = file.name.toLowerCase();
+  const format: 'ics' | 'json' = lower.endsWith('.json') ? 'json' : 'ics';
+  const displayName = file.name.replace(/\.(ics|json)$/i, '') || file.name;
+
+  importingFile.value = true;
+  try {
+    const content = await file.text();
+    const report = await importLocalFile({
+      name: displayName,
+      format,
+      content,
+      show_in_todos: format === 'json',
+    });
+    await loadAll();
+    emit('synced');
+    showToast(
+      t('toast.importDone', {
+        name: displayName,
+        count: report.created + report.updated,
+      }),
+    );
+  } catch (err) {
+    showToast(t('toast.importFailed', { err: String(err) }));
+  } finally {
+    importingFile.value = false;
+  }
+}
+
 function currentNavMeta() {
   return NAV_ITEMS.value.find((n) => n.id === activeTab.value) ?? NAV_ITEMS.value[0];
+}
+
+async function handleCheckUpdates() {
+  if (checkingUpdate.value) return;
+  checkingUpdate.value = true;
+  updateError.value = false;
+  updateResult.value = null;
+  try {
+    const [res] = await Promise.all([
+      checkForUpdates(),
+      new Promise((resolve) => window.setTimeout(resolve, 320)),
+    ]);
+    updateResult.value = res;
+    showToast(
+      res.has_update
+        ? t('settings.about.newVersion', { version: res.latest_version })
+        : `${t('settings.about.upToDate')} (v${res.current_version})`,
+    );
+  } catch {
+    updateResult.value = null;
+    updateError.value = true;
+    showToast(t('settings.about.checkFailed'));
+  } finally {
+    checkingUpdate.value = false;
+  }
 }
 </script>
 
@@ -465,6 +590,11 @@ function currentNavMeta() {
               :class="activeTab === item.id ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'"
             />
             <Terminal
+              v-else-if="item.id === 'push'"
+              class="h-3.5 w-3.5 shrink-0"
+              :class="activeTab === item.id ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'"
+            />
+            <Info
               v-else
               class="h-3.5 w-3.5 shrink-0"
               :class="activeTab === item.id ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'"
@@ -472,10 +602,6 @@ function currentNavMeta() {
             <span class="truncate">{{ item.label }}</span>
           </button>
         </nav>
-
-        <div class="mt-auto px-2 pb-1 text-[10px] text-[var(--ink-muted)]">
-          {{ t('app.name') }} v0.1.0
-        </div>
       </aside>
 
       <!-- Right Content Area -->
@@ -538,19 +664,11 @@ function currentNavMeta() {
                   <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.autostart') }}</div>
                   <div class="text-[11px] text-[var(--ink-muted)]">{{ t('settings.autostartSub') }}</div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  :aria-checked="settings.general.autostart"
-                  class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors"
-                  :class="settings.general.autostart ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'"
-                  @click="toggleAutostart"
-                >
-                  <span
-                    class="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform"
-                    :class="settings.general.autostart ? 'translate-x-[18px]' : 'translate-x-[3px]'"
-                  />
-                </button>
+                <ToggleSwitch
+                  :model-value="settings.general.autostart"
+                  :aria-label="t('settings.autostart')"
+                  @update:model-value="toggleAutostart"
+                />
               </div>
 
               <div class="flex items-center justify-between gap-4 px-3.5 py-3">
@@ -563,11 +681,11 @@ function currentNavMeta() {
                     v-model="settings.general.global_shortcut"
                     type="text"
                     placeholder="CmdOrCtrl+Shift+D"
-                    class="w-40 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    class="w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
-                    class="rounded-lg bg-[var(--accent)] px-2.5 py-1 font-medium text-white transition hover:bg-[var(--accent-hover)]"
+                    class="rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
                     @click="persistSettings(t('toast.shortcutUpdated'))"
                   >
                     {{ t('settings.apply') }}
@@ -763,7 +881,7 @@ function currentNavMeta() {
                 </div>
                 <select
                   v-model="settings.reminders.default_meeting_minutes"
-                  class="w-36 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  class="w-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                   @change="persistSettings(t('toast.meetingRemindUpdated'))"
                 >
                   <option v-for="opt in REMIND_OPTIONS" :key="String(opt.value)" :value="opt.value">
@@ -781,7 +899,7 @@ function currentNavMeta() {
                 </div>
                 <select
                   v-model="settings.reminders.default_task_minutes"
-                  class="w-36 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  class="w-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                   @change="persistSettings(t('toast.taskRemindUpdated'))"
                 >
                   <option v-for="opt in REMIND_OPTIONS" :key="String(opt.value)" :value="opt.value">
@@ -904,14 +1022,33 @@ function currentNavMeta() {
                 <span>{{ t('settings.configuredSources', { count: sources.length }) }}</span>
                 <InfoTooltip :text="t('settings.oneWayTip')" />
               </span>
-              <button
-                type="button"
-                class="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 font-medium text-white transition hover:bg-[var(--accent-hover)]"
-                @click="showAddForm = !showAddForm"
-              >
-                <Plus class="h-3.5 w-3.5" />
-                <span>{{ t('settings.customSource') }}</span>
-              </button>
+              <div class="flex items-center gap-1.5">
+                <input
+                  ref="importInputRef"
+                  type="file"
+                  accept=".ics,.json"
+                  class="hidden"
+                  @change="handleLocalFileSelected"
+                />
+                <button
+                  type="button"
+                  :disabled="importingFile"
+                  class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
+                  :title="t('settings.importFileTitle')"
+                  @click="triggerLocalImportPicker"
+                >
+                  <Upload class="h-3.5 w-3.5" />
+                  <span>{{ t('settings.importFile') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="flex items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+                  @click="showAddForm = !showAddForm"
+                >
+                  <Plus class="h-3.5 w-3.5" />
+                  <span>{{ t('settings.customSource') }}</span>
+                </button>
+              </div>
             </div>
 
             <form
@@ -925,19 +1062,18 @@ function currentNavMeta() {
                   type="text"
                   required
                   :placeholder="t('settings.sourceNamePlaceholder')"
-                  class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 />
                 <select
                   v-model="newType"
-                  class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 >
                   <option value="ics">{{ t('settings.typeIcs') }}</option>
                   <option value="http_pull">{{ t('settings.typeHttpPull') }}</option>
-                  <option value="local_push">{{ t('settings.typeLocalPush') }}</option>
                 </select>
               </div>
 
-              <div v-if="newType !== 'local_push'" class="flex gap-2">
+              <div class="space-y-2">
                 <input
                   v-model="newUrl"
                   type="url"
@@ -947,29 +1083,49 @@ function currentNavMeta() {
                       ? t('settings.sourceUrlIcsPlaceholder')
                       : t('settings.sourceUrlPullPlaceholder')
                   "
-                  class="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 />
-                <input
-                  v-model.number="newPollMinutes"
-                  type="number"
-                  min="1"
-                  max="1440"
-                  class="w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[var(--ink)] outline-none"
-                  :title="t('settings.pollMinutesTitle')"
-                />
+                <div class="flex items-center justify-between gap-2">
+                  <label
+                    class="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ink-secondary)] select-none"
+                    :title="t('settings.autoSyncTitle')"
+                    @click="newAutoSync = !newAutoSync"
+                  >
+                    <ToggleSwitch
+                      :model-value="newAutoSync"
+                      size="sm"
+                      :aria-label="t('settings.switchSync')"
+                      @click.stop
+                      @update:model-value="newAutoSync = $event"
+                    />
+                    <span>{{ t('settings.switchSync') }}</span>
+                  </label>
+
+                  <div v-if="newAutoSync" class="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                    <input
+                      v-model.number="newPollMinutes"
+                      type="number"
+                      min="1"
+                      max="1440"
+                      class="w-16 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-center text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      :title="t('settings.pollMinutesTitle')"
+                    />
+                    <span>{{ t('settings.pollUnit') }}</span>
+                  </div>
+                </div>
               </div>
 
               <div class="flex justify-end gap-2">
                 <button
                   type="button"
-                  class="rounded-lg px-2.5 py-1 text-[var(--ink-muted)] hover:bg-[var(--recessed)]"
+                  class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)]"
                   @click="showAddForm = false"
                 >
                   {{ t('editor.cancel') }}
                 </button>
                 <button
                   type="submit"
-                  class="rounded-lg bg-[var(--accent)] px-3 py-1 font-medium text-white hover:bg-[var(--accent-hover)]"
+                  class="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
                 >
                   {{ t('editor.create') }}
                 </button>
@@ -980,14 +1136,41 @@ function currentNavMeta() {
               <li
                 v-for="src in sources"
                 :key="src.id"
-                class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+                class="group rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
               >
                 <div class="flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                      <span class="font-semibold text-[var(--ink-strong)]">{{ src.name }}</span>
-                      <span class="rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
-                        {{ sourceTypeLabel(src.source_type) }}
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                      <input
+                        v-if="editingSourceId === src.id"
+                        ref="renameInputRef"
+                        v-model="editingSourceName"
+                        type="text"
+                        class="w-44 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-strong)] outline-none"
+                        @keydown.enter.prevent="commitRenameSource(src)"
+                        @keydown.escape.prevent="cancelRenameSource"
+                        @blur="commitRenameSource(src)"
+                      />
+                      <template v-else>
+                        <button
+                          type="button"
+                          class="max-w-[180px] truncate text-left font-semibold text-[var(--ink-strong)] transition hover:text-[var(--accent-ink)]"
+                          :title="t('settings.renameSource')"
+                          @click="startRenameSource(src)"
+                        >
+                          {{ src.name }}
+                        </button>
+                        <button
+                          type="button"
+                          class="rounded-md p-0.5 text-[var(--ink-faint)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
+                          :title="t('settings.renameSource')"
+                          @click="startRenameSource(src)"
+                        >
+                          <Pencil class="h-3 w-3" />
+                        </button>
+                      </template>
+                      <span class="shrink-0 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                        {{ sourceTypeLabel(src) }}
                       </span>
                     </div>
                     <div
@@ -1004,25 +1187,41 @@ function currentNavMeta() {
                     </p>
                   </div>
 
-                  <div class="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      class="rounded-lg border px-2 py-1 text-[10px] font-medium transition"
-                      :class="
-                        sourceShowsInTodos(src)
-                          ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      "
+                  <div class="flex shrink-0 items-center gap-2.5">
+                    <label
+                      class="flex cursor-pointer items-center gap-1.5 text-[10px] text-[var(--ink-secondary)] select-none"
                       :title="t('settings.showInTodosTitle')"
                       @click="handleToggleShowInTodos(src)"
                     >
-                      {{ sourceShowsInTodos(src) ? t('settings.showInTodos') : t('settings.calendarOnly') }}
-                    </button>
+                      <span>{{ t('settings.switchTodos') }}</span>
+                      <ToggleSwitch
+                        :model-value="sourceShowsInTodos(src)"
+                        size="sm"
+                        :aria-label="t('settings.showInTodos')"
+                        @click.stop
+                        @update:model-value="handleToggleShowInTodos(src)"
+                      />
+                    </label>
+                    <label
+                      v-if="!isLocalImportSource(src)"
+                      class="flex cursor-pointer items-center gap-1.5 text-[10px] text-[var(--ink-secondary)] select-none"
+                      :title="t('settings.autoSyncTitle')"
+                      @click="handleToggleEnabled(src)"
+                    >
+                      <span>{{ t('settings.switchSync') }}</span>
+                      <ToggleSwitch
+                        :model-value="src.enabled"
+                        size="sm"
+                        :aria-label="t('settings.switchSync')"
+                        @click.stop
+                        @update:model-value="handleToggleEnabled(src)"
+                      />
+                    </label>
                     <button
-                      v-if="src.source_type !== 'local_push'"
+                      v-if="src.source_type !== 'local_push' && !isLocalImportSource(src)"
                       type="button"
                       :disabled="syncingId === src.id"
-                      class="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--ink-secondary)] hover:bg-[var(--recessed)] disabled:opacity-50"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
                       :title="t('settings.syncNow')"
                       @click="handleSyncNow(src.id)"
                     >
@@ -1030,19 +1229,7 @@ function currentNavMeta() {
                     </button>
                     <button
                       type="button"
-                      class="rounded-lg px-2 py-1 text-[11px] font-medium"
-                      :class="
-                        src.enabled
-                          ? 'bg-[var(--sage-soft)] text-[var(--sage-ink)]'
-                          : 'bg-[var(--recessed)] text-[var(--ink-muted)]'
-                      "
-                      @click="handleToggleEnabled(src)"
-                    >
-                      {{ src.enabled ? t('settings.enabled') : t('settings.disabled') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="rounded-lg p-1.5 text-[var(--ink-faint)] hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
+                      class="rounded-lg p-1.5 text-[var(--ink-faint)] transition hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
                       :title="t('settings.deleteSource')"
                       @click="handleDeleteSource(src.id)"
                     >
@@ -1074,19 +1261,11 @@ function currentNavMeta() {
                     {{ t('settings.enableLocalServiceSub') }}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  :aria-checked="settings.local_push.enabled"
-                  class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors"
-                  :class="settings.local_push.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'"
-                  @click="handleToggleLocalPush"
-                >
-                  <span
-                    class="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform"
-                    :class="settings.local_push.enabled ? 'translate-x-[18px]' : 'translate-x-[3px]'"
-                  />
-                </button>
+                <ToggleSwitch
+                  :model-value="settings.local_push.enabled"
+                  :aria-label="t('settings.enableLocalService')"
+                  @update:model-value="handleToggleLocalPush"
+                />
               </div>
 
               <div class="space-y-2 px-3.5 py-2.5 text-[11px]">
@@ -1131,13 +1310,13 @@ function currentNavMeta() {
 
             <section class="space-y-2">
               <div class="flex items-center justify-between">
-                <div class="flex rounded-lg bg-[var(--recessed)] p-0.5 text-[11px]">
+                <div class="flex rounded-xl bg-[var(--recessed)] p-0.5 text-[11px]">
                   <button
                     type="button"
-                    class="rounded-md px-2.5 py-0.5 font-medium transition"
+                    class="rounded-lg px-2.5 py-0.5 font-medium transition"
                     :class="
                       apiSnippetTab === 'mcp'
-                        ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs'
+                        ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     "
                     @click="apiSnippetTab = 'mcp'"
@@ -1146,10 +1325,10 @@ function currentNavMeta() {
                   </button>
                   <button
                     type="button"
-                    class="rounded-md px-2.5 py-0.5 font-medium transition"
+                    class="rounded-lg px-2.5 py-0.5 font-medium transition"
                     :class="
                       apiSnippetTab === 'http'
-                        ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-xs'
+                        ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     "
                     @click="apiSnippetTab = 'http'"
@@ -1182,6 +1361,130 @@ function currentNavMeta() {
   -H "Authorization: Bearer {{ settings.local_push.token }}" \
   -H "Content-Type: application/json" \
   -d '{"items":[{"external_id":"demo-1","title":"{{ t('settings.samplePushTitle') }}","schedule":{"kind":"none"}}]}'</pre>
+            </section>
+          </div>
+
+          <!-- Tab 6: About & Check for Updates -->
+          <div v-else-if="activeTab === 'about'" class="space-y-4">
+            <section class="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+              <div class="flex items-center gap-3">
+                <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <Calendar class="h-5 w-5" />
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="font-editorial text-sm font-semibold text-[var(--ink-strong)]">
+                      {{ t('app.name') }}
+                    </span>
+                    <span class="tabular-nums rounded-md bg-[var(--recessed)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink-secondary)]">
+                      v{{ updateResult?.current_version ?? APP_VERSION }}
+                    </span>
+                  </div>
+                  <p class="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                    {{ t('settings.about.tagline') }}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                :disabled="checkingUpdate"
+                class="flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                @click="handleCheckUpdates"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="checkingUpdate ? 'animate-spin' : ''" />
+                <span>{{ checkingUpdate ? t('settings.about.checking') : t('settings.about.checkUpdate') }}</span>
+              </button>
+            </section>
+
+            <!-- Update Check Status Banner -->
+            <section
+              v-if="updateResult"
+              :role="updateResult.has_update ? 'button' : undefined"
+              :tabindex="updateResult.has_update ? 0 : undefined"
+              class="rounded-xl border p-3.5 transition"
+              :class="
+                updateResult.has_update
+                  ? 'cursor-pointer border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90'
+                  : 'border-[var(--sage-border)] bg-[var(--sage-soft)]'
+              "
+              @click="updateResult.has_update && openExternalUrl(updateResult.release_url)"
+              @keydown.enter="updateResult.has_update && openExternalUrl(updateResult.release_url)"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2">
+                  <Download
+                    v-if="updateResult.has_update"
+                    class="h-4 w-4 shrink-0 text-[var(--accent-ink)]"
+                  />
+                  <Check v-else class="h-4 w-4 shrink-0 text-[var(--sage-ink)]" />
+                  <span
+                    class="font-medium"
+                    :class="updateResult.has_update ? 'text-[var(--accent-ink)]' : 'text-[var(--sage-ink)]'"
+                  >
+                    {{
+                      updateResult.has_update
+                        ? t('settings.about.newVersion', { version: updateResult.latest_version })
+                        : `${t('settings.about.upToDate')} (v${updateResult.current_version})`
+                    }}
+                  </span>
+                </div>
+
+                <span
+                  v-if="updateResult.has_update"
+                  class="shrink-0 text-[11px] font-medium text-[var(--accent-ink)]"
+                >
+                  {{ t('settings.about.download') }}
+                </span>
+              </div>
+
+              <p
+                v-if="updateResult.has_update && updateResult.release_notes"
+                class="mt-2 max-h-24 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--ink-secondary)]"
+              >
+                {{ updateResult.release_notes }}
+              </p>
+            </section>
+
+            <section
+              v-else-if="updateError"
+              class="rounded-xl border border-[#C5503B]/30 bg-[#C5503B]/10 px-3.5 py-2.5 text-[11px] text-[#C5503B]"
+            >
+              {{ t('settings.about.checkFailed') }}
+            </section>
+
+            <!-- Clickable Project Links (no trailing icon buttons) -->
+            <section class="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
+              <div
+                role="button"
+                tabindex="0"
+                class="cursor-pointer px-3.5 py-3 transition hover:bg-[var(--recessed)]/60"
+                @click="openExternalUrl(GITHUB_REPO_URL)"
+                @keydown.enter="openExternalUrl(GITHUB_REPO_URL)"
+              >
+                <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.about.repo') }}</div>
+                <div class="mt-0.5 text-[11px] text-[var(--ink-muted)]">{{ GITHUB_REPO_URL }}</div>
+              </div>
+
+              <div
+                role="button"
+                tabindex="0"
+                class="cursor-pointer px-3.5 py-3 transition hover:bg-[var(--recessed)]/60"
+                @click="openExternalUrl(GITHUB_RELEASES_URL)"
+                @keydown.enter="openExternalUrl(GITHUB_RELEASES_URL)"
+              >
+                <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.about.releases') }}</div>
+              </div>
+
+              <div
+                role="button"
+                tabindex="0"
+                class="cursor-pointer px-3.5 py-3 transition hover:bg-[var(--recessed)]/60"
+                @click="openExternalUrl(GITHUB_ISSUES_URL)"
+                @keydown.enter="openExternalUrl(GITHUB_ISSUES_URL)"
+              >
+                <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.about.issues') }}</div>
+              </div>
             </section>
           </div>
         </div>
