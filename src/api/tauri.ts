@@ -47,7 +47,7 @@ export interface UpdateCheckResult {
   published_at: string | null;
 }
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 export const GITHUB_REPO_URL = 'https://github.com/SukiEva/DesktopCalendar';
 export const GITHUB_RELEASES_URL = 'https://github.com/SukiEva/DesktopCalendar/releases';
 export const GITHUB_ISSUES_URL = 'https://github.com/SukiEva/DesktopCalendar/issues';
