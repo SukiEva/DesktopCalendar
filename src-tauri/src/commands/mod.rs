@@ -1,10 +1,55 @@
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{CheckMenuItem, MenuItem};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+pub struct TrayMenuState {
+    pub show_item: MenuItem<Wry>,
+    pub toggle_item: MenuItem<Wry>,
+    pub settings_item: MenuItem<Wry>,
+    pub autostart_item: CheckMenuItem<Wry>,
+    pub quit_item: MenuItem<Wry>,
+}
+
+pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+    if locale == "en-US" {
+        (
+            "Show Window",
+            "Toggle Floating / Desktop",
+            "Settings...",
+            "Launch at Login",
+            "Quit DesktopCalendar",
+        )
+    } else {
+        (
+            "显示主窗口",
+            "切换浮起 / 嵌入桌面",
+            "设置...",
+            "开机自启",
+            "退出 桌面日历",
+        )
+    }
+}
+
+pub fn sync_tray_menu_state(app: &AppHandle, settings: &AppSettings) {
+    if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+        let (show_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
+            tray_labels(&settings.window.locale);
+        let _ = tray_state.show_item.set_text(show_lbl);
+        let _ = tray_state.toggle_item.set_text(toggle_lbl);
+        let _ = tray_state.settings_item.set_text(settings_lbl);
+        let _ = tray_state.autostart_item.set_text(autostart_lbl);
+        let _ = tray_state
+            .autostart_item
+            .set_checked(settings.general.autostart);
+        let _ = tray_state.quit_item.set_text(quit_lbl);
+    }
+}
 
 use crate::db::Database;
 use crate::domain::{
@@ -129,6 +174,34 @@ pub fn apply_and_persist_window_mode(
     Ok(mode)
 }
 
+pub fn show_main_window(app: &AppHandle) -> Result<(), ApiError> {
+    let db = app.state::<Arc<Database>>();
+    apply_and_persist_window_mode(app, &db, WindowMode::Floating)?;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+pub fn toggle_autostart_from_tray(app: &AppHandle) -> Result<bool, ApiError> {
+    let db = app.state::<Arc<Database>>();
+    let mut settings = db.get_settings().map_err(ApiError::from)?;
+    let next = !settings.general.autostart;
+    let autostart = app.autolaunch();
+    if next {
+        let _ = autostart.enable();
+    } else {
+        let _ = autostart.disable();
+    }
+    settings.general.autostart = next;
+    db.save_settings(&settings).map_err(ApiError::from)?;
+    sync_tray_menu_state(app, &settings);
+    let _ = app.emit("settings:changed", ());
+    Ok(next)
+}
+
 pub fn toggle_window_mode_internal(app: &AppHandle) -> Result<WindowMode, ApiError> {
     let db = app.state::<Arc<Database>>();
     let current = db.get_settings().map_err(ApiError::from)?.window.mode;
@@ -187,6 +260,8 @@ pub struct WindowLayoutPatch {
     pub light_theme: Option<String>,
     pub dark_theme: Option<String>,
     pub locale: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<u8>,
 }
 
 fn is_valid_theme_id(v: &str) -> bool {
@@ -196,8 +271,98 @@ fn is_valid_theme_id(v: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn is_valid_font_family(v: &str) -> bool {
+    let t = v.trim();
+    !t.is_empty()
+        && t.len() <= 128
+        && !t
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | ';' | '{' | '}' | '\\'))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SystemFont {
+    pub family: String,
+    pub label: String,
+}
+
+static SYSTEM_FONTS_CACHE: OnceLock<Vec<SystemFont>> = OnceLock::new();
+
+fn collect_system_fonts() -> Vec<SystemFont> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+
+    // Keyed by lowercase primary family name -> (family, optional localized label)
+    let mut map: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+    for face in db.faces() {
+        if face.families.is_empty() {
+            continue;
+        }
+        // Prefer an ASCII family name for reliable CSS font-family matching
+        let primary = face
+            .families
+            .iter()
+            .find(|(name, _)| !name.is_empty() && !name.starts_with('.') && name.is_ascii())
+            .or_else(|| {
+                face.families
+                    .iter()
+                    .find(|(name, _)| !name.is_empty() && !name.starts_with('.'))
+            })
+            .map(|(name, _)| name.trim().to_string());
+
+        let Some(family) = primary else {
+            continue;
+        };
+        if !is_valid_font_family(&family) {
+            continue;
+        }
+
+        // Capture a localized (e.g. CJK) display alias if present and distinct
+        let localized = face
+            .families
+            .iter()
+            .find(|(name, _)| {
+                let n = name.trim();
+                !n.is_empty() && !n.starts_with('.') && !n.is_ascii() && n != family
+            })
+            .map(|(name, _)| name.trim().to_string());
+
+        let key = family.to_ascii_lowercase();
+        map.entry(key)
+            .and_modify(|(_, existing_loc)| {
+                if existing_loc.is_none() && localized.is_some() {
+                    *existing_loc = localized.clone();
+                }
+            })
+            .or_insert((family, localized));
+    }
+
+    map.into_values()
+        .map(|(family, localized)| SystemFont {
+            label: localized.unwrap_or_else(|| family.clone()),
+            family,
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn list_system_fonts() -> Result<Vec<SystemFont>, ApiError> {
+    if let Some(cached) = SYSTEM_FONTS_CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let fonts = tokio::task::spawn_blocking(collect_system_fonts)
+        .await
+        .map_err(|e| ApiError {
+            code: "FONT_ERROR".into(),
+            message: e.to_string(),
+        })?;
+    let _ = SYSTEM_FONTS_CACHE.set(fonts.clone());
+    Ok(fonts)
+}
+
 #[tauri::command]
 pub fn save_window_layout(
+    app: AppHandle,
     db: State<'_, Arc<Database>>,
     patch: WindowLayoutPatch,
 ) -> Result<(), ApiError> {
@@ -237,7 +402,17 @@ pub fn save_window_layout(
             settings.window.locale = v;
         }
     }
+    if let Some(v) = patch.font_family {
+        let trimmed = v.trim();
+        if is_valid_font_family(trimmed) {
+            settings.window.font_family = trimmed.to_string();
+        }
+    }
+    if let Some(sz) = patch.font_size {
+        settings.window.font_size = sz.clamp(13, 19);
+    }
     db.save_settings(&settings).map_err(ApiError::from)?;
+    sync_tray_menu_state(&app, &settings);
     Ok(())
 }
 
@@ -258,6 +433,7 @@ pub fn update_settings(
         let _ = autostart.disable();
     }
     register_toggle_shortcut(&app, &settings.general.global_shortcut);
+    sync_tray_menu_state(&app, &settings);
 
     Ok(settings)
 }

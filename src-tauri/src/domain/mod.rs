@@ -217,6 +217,10 @@ pub struct WindowSettings {
     pub dark_theme: String,
     #[serde(default = "default_locale")]
     pub locale: String,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: u8,
 }
 
 fn default_theme_mode() -> String {
@@ -233,6 +237,14 @@ fn default_dark_theme() -> String {
 
 fn default_locale() -> String {
     "zh-CN".to_string()
+}
+
+fn default_font_family() -> String {
+    "system".to_string()
+}
+
+fn default_font_size() -> u8 {
+    16
 }
 
 impl Default for WindowSettings {
@@ -254,6 +266,8 @@ impl Default for WindowSettings {
             light_theme: default_light_theme(),
             dark_theme: default_dark_theme(),
             locale: default_locale(),
+            font_family: default_font_family(),
+            font_size: default_font_size(),
         }
     }
 }

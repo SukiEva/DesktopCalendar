@@ -48,11 +48,17 @@ import {
   resolveAppearance,
   resolveThemePreset,
 } from '@/themes/presets';
+import {
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_FONT_SIZE,
+  applyTypography,
+} from '@/themes/fonts';
 import { currentLocale, setAppLocale, t } from '@/i18n';
 import {
   quadrantFlags,
   sourceShowsInTodos,
   type CreateTodoInput,
+  type FontFamilyId,
   type Locale,
   type Quadrant,
   type Schedule,
@@ -80,6 +86,8 @@ const windowMode = ref<WindowMode>('desktop');
 const themeMode = ref<ThemeMode>('light');
 const lightTheme = ref('claude-light');
 const darkTheme = ref('claude-dark');
+const fontFamily = ref<FontFamilyId>(DEFAULT_FONT_FAMILY);
+const fontSize = ref<number>(DEFAULT_FONT_SIZE);
 const locked = ref(false);
 const opacity = ref(0.94);
 const leftCollapsed = ref(false);
@@ -170,8 +178,11 @@ onMounted(async () => {
   themeMode.value = settings.window.theme_mode ?? 'light';
   lightTheme.value = settings.window.light_theme ?? 'claude-light';
   darkTheme.value = settings.window.dark_theme ?? 'claude-dark';
+  fontFamily.value = settings.window.font_family ?? DEFAULT_FONT_FAMILY;
+  fontSize.value = settings.window.font_size ?? DEFAULT_FONT_SIZE;
   setAppLocale(settings.window.locale ?? 'zh-CN');
   applyCurrentTheme();
+  applyTypography(fontFamily.value, fontSize.value);
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', handleSystemThemeChange);
@@ -231,6 +242,18 @@ function selectDarkTheme(id: string) {
 function selectLocale(next: Locale) {
   setAppLocale(next);
   void saveWindowLayout({ locale: next });
+}
+
+function selectFontFamily(next: FontFamilyId) {
+  fontFamily.value = next;
+  applyTypography(next, fontSize.value);
+  void saveWindowLayout({ font_family: next });
+}
+
+function selectFontSize(next: number) {
+  fontSize.value = next;
+  applyTypography(fontFamily.value, next);
+  void saveWindowLayout({ font_size: next });
 }
 
 function toggleLightDark() {
@@ -695,12 +718,16 @@ function toggleRightCollapse() {
       :theme-mode="themeMode"
       :light-theme="lightTheme"
       :dark-theme="darkTheme"
+      :font-family="fontFamily"
+      :font-size="fontSize"
       :locale="currentLocale"
       @close="sourcesOpen = false"
       @synced="refreshTodos"
       @update:theme-mode="selectThemeMode"
       @update:light-theme="selectLightTheme"
       @update:dark-theme="selectDarkTheme"
+      @update:font-family="selectFontFamily"
+      @update:font-size="selectFontSize"
       @update:locale="selectLocale"
     />
   </div>

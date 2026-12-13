@@ -82,6 +82,10 @@
   --shadow-window: 0 20px 55px rgba(0, 0, 0, 0.45);
 }
 
+html {
+  font-size: var(--app-font-size, 16px);
+}
+
 html,
 body,
 #app {
@@ -89,11 +93,11 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  font-family: var(--app-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif);
 }
 
 .font-editorial {
-  font-family: "New York", "Iowan Old Style", "Songti SC", "STSong", Georgia, serif;
+  font-family: var(--app-font-editorial, "New York", "Iowan Old Style", "Songti SC", "STSong", Georgia, serif);
 }
 
 .tabular-nums {

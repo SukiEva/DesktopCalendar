@@ -4,6 +4,11 @@ export type RemindMinutes = 0 | 5 | 10 | 15 | 30 | 60;
 export type WindowMode = 'desktop' | 'floating';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type Locale = 'zh-CN' | 'en-US';
+export type FontFamilyId = string;
+export interface SystemFont {
+  family: string;
+  label: string;
+}
 export type SourceType = 'ics' | 'http_pull' | 'local_push';
 
 export type Schedule =
@@ -80,6 +85,8 @@ export interface WindowSettings {
   light_theme: string;
   dark_theme: string;
   locale: Locale;
+  font_family: FontFamilyId;
+  font_size: number;
 }
 
 export interface ReminderSettings {

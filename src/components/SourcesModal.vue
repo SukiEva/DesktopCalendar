@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Bell,
-  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -21,7 +20,9 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Type,
   Upload,
+  Video,
   X,
 } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
@@ -40,6 +41,14 @@ import {
   getThemePresetName,
 } from '@/themes/presets';
 import {
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  buildEditorialFontStack,
+  buildFontStack,
+} from '@/themes/fonts';
+import {
   APP_VERSION,
   GITHUB_ISSUES_URL,
   GITHUB_RELEASES_URL,
@@ -50,6 +59,8 @@ import {
   getSettings,
   importLocalFile,
   listSources,
+  listSystemFonts,
+  onSettingsChanged,
   openExternalUrl,
   regeneratePushToken,
   triggerSourceSync,
@@ -60,10 +71,12 @@ import {
 import {
   sourceShowsInTodos,
   type AppSettings,
+  type FontFamilyId,
   type Locale,
   type RemindMinutes,
   type SourceType,
   type SourceView,
+  type SystemFont,
   type ThemeMode,
 } from '@/types/domain';
 
@@ -72,6 +85,8 @@ const props = defineProps<{
   themeMode: ThemeMode;
   lightTheme: string;
   darkTheme: string;
+  fontFamily: FontFamilyId;
+  fontSize: number;
   locale: Locale;
 }>();
 
@@ -81,6 +96,8 @@ const emit = defineEmits<{
   'update:themeMode': [mode: ThemeMode];
   'update:lightTheme': [id: string];
   'update:darkTheme': [id: string];
+  'update:fontFamily': [id: FontFamilyId];
+  'update:fontSize': [size: number];
   'update:locale': [locale: Locale];
 }>();
 
@@ -185,6 +202,20 @@ async function loadAll() {
   settings.value = cfg;
 }
 
+let unlistenSettingsChanged: (() => void) | null = null;
+
+onMounted(async () => {
+  unlistenSettingsChanged = await onSettingsChanged(() => {
+    if (props.open) {
+      void loadAll();
+    }
+  });
+});
+
+onUnmounted(() => {
+  unlistenSettingsChanged?.();
+});
+
 watch(
   () => props.open,
   (isOpen) => {
@@ -202,6 +233,8 @@ async function persistSettings(successMsg = t('toast.saved')) {
   settings.value.window.theme_mode = props.themeMode;
   settings.value.window.light_theme = props.lightTheme;
   settings.value.window.dark_theme = props.darkTheme;
+  settings.value.window.font_family = props.fontFamily;
+  settings.value.window.font_size = props.fontSize;
   settings.value.window.locale = props.locale;
   settings.value = await updateSettings(settings.value);
   showToast(successMsg);
@@ -215,6 +248,86 @@ function selectedLightName(): string {
 function selectedDarkName(): string {
   const preset = DARK_THEME_PRESETS.find((p) => p.id === props.darkTheme);
   return preset ? getThemePresetName(preset, props.locale) : '';
+}
+
+const systemFonts = ref<SystemFont[]>([]);
+const loadingFonts = ref(false);
+const fontsLoaded = ref(false);
+const fontDropdownOpen = ref(false);
+const fontSearchQuery = ref('');
+const fontSearchInputRef = ref<HTMLInputElement | null>(null);
+
+async function ensureSystemFontsLoaded() {
+  if (fontsLoaded.value || loadingFonts.value) return;
+  loadingFonts.value = true;
+  try {
+    systemFonts.value = await listSystemFonts();
+    fontsLoaded.value = true;
+  } finally {
+    loadingFonts.value = false;
+  }
+}
+
+watch(
+  () => [props.open, activeTab.value] as const,
+  ([isOpen, tab]) => {
+    if (isOpen && tab === 'appearance') {
+      void ensureSystemFontsLoaded();
+    }
+    if (!isOpen || tab !== 'appearance') {
+      fontDropdownOpen.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+const activeFontStack = computed(() => buildFontStack(props.fontFamily));
+const activeEditorialStack = computed(() => buildEditorialFontStack(props.fontFamily));
+
+const activeFontDisplayName = computed(() => {
+  if (!props.fontFamily || props.fontFamily === DEFAULT_FONT_FAMILY) {
+    return t('settings.fontSystemDefault');
+  }
+  const found = systemFonts.value.find((f) => f.family === props.fontFamily);
+  if (found && found.label !== found.family) {
+    return `${found.label} (${found.family})`;
+  }
+  return props.fontFamily;
+});
+
+const filteredSystemFonts = computed(() => {
+  const q = fontSearchQuery.value.trim().toLowerCase();
+  if (!q) return systemFonts.value;
+  return systemFonts.value.filter(
+    (f) => f.family.toLowerCase().includes(q) || f.label.toLowerCase().includes(q),
+  );
+});
+
+async function toggleFontDropdown() {
+  fontDropdownOpen.value = !fontDropdownOpen.value;
+  if (fontDropdownOpen.value) {
+    await ensureSystemFontsLoaded();
+    await nextTick();
+    fontSearchInputRef.value?.focus();
+  }
+}
+
+function selectFontFamily(family: FontFamilyId) {
+  emit('update:fontFamily', family);
+  fontDropdownOpen.value = false;
+  fontSearchQuery.value = '';
+}
+
+function handleFontSizeInput(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value);
+  emit('update:fontSize', val);
+}
+
+function resetTypography() {
+  emit('update:fontFamily', DEFAULT_FONT_FAMILY);
+  emit('update:fontSize', DEFAULT_FONT_SIZE);
+  fontDropdownOpen.value = false;
+  fontSearchQuery.value = '';
 }
 
 async function toggleAutostart() {
@@ -867,6 +980,200 @@ async function handleCheckUpdates() {
                 </button>
               </div>
             </section>
+
+            <!-- Typography: Font Family, Font Size Slider & Live Preview -->
+            <section class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  <Type class="h-3 w-3 text-[var(--accent)]" />
+                  <span>{{ t('settings.typography') }}</span>
+                </span>
+                <button
+                  v-if="fontFamily !== DEFAULT_FONT_FAMILY || fontSize !== DEFAULT_FONT_SIZE"
+                  type="button"
+                  class="text-[11px] font-medium text-[var(--accent-ink)] transition hover:underline"
+                  @click="resetTypography"
+                >
+                  {{ t('settings.fontSizeReset') }}
+                </button>
+              </div>
+
+              <div class="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+                <!-- System Font Searchable Selector -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-medium text-[var(--ink-secondary)]">{{ t('settings.fontFamily') }}</span>
+                    <span v-if="fontsLoaded" class="text-[var(--ink-muted)]">
+                      {{ t('settings.fontCount', { count: systemFonts.length }) }}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs transition hover:border-[var(--border-strong)]"
+                    :class="fontDropdownOpen ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : ''"
+                    @click="toggleFontDropdown"
+                  >
+                    <span
+                      class="truncate font-medium text-[var(--ink-strong)]"
+                      :style="{ fontFamily: activeFontStack }"
+                    >
+                      {{ activeFontDisplayName }}
+                    </span>
+                    <ChevronUp v-if="fontDropdownOpen" class="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                    <ChevronDown v-else class="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                  </button>
+
+                  <div
+                    v-if="fontDropdownOpen"
+                    class="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[0_6px_20px_rgba(0,0,0,0.08)]"
+                  >
+                    <div class="flex items-center gap-2 border-b border-[var(--border)] px-2.5 py-2">
+                      <Search class="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                      <input
+                        ref="fontSearchInputRef"
+                        v-model="fontSearchQuery"
+                        type="text"
+                        class="w-full bg-transparent text-xs text-[var(--ink-strong)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                        :placeholder="t('settings.fontSearchPlaceholder')"
+                      />
+                      <button
+                        v-if="fontSearchQuery"
+                        type="button"
+                        class="rounded p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                        @click="fontSearchQuery = ''"
+                      >
+                        <X class="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <div class="max-h-[176px] overflow-y-auto p-1">
+                      <!-- Pinned System Default -->
+                      <button
+                        v-if="!fontSearchQuery.trim()"
+                        type="button"
+                        class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition"
+                        :class="
+                          fontFamily === DEFAULT_FONT_FAMILY
+                            ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-ink)]'
+                            : 'text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                        "
+                        @click="selectFontFamily(DEFAULT_FONT_FAMILY)"
+                      >
+                        <span class="truncate">{{ t('settings.fontSystemDefault') }}</span>
+                        <Check
+                          v-if="fontFamily === DEFAULT_FONT_FAMILY"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                        />
+                      </button>
+
+                      <div
+                        v-if="loadingFonts"
+                        class="px-2.5 py-4 text-center text-[11px] text-[var(--ink-muted)]"
+                      >
+                        {{ t('settings.fontLoading') }}
+                      </div>
+
+                      <div
+                        v-else-if="filteredSystemFonts.length === 0"
+                        class="px-2.5 py-4 text-center text-[11px] text-[var(--ink-muted)]"
+                      >
+                        {{ t('settings.fontNoMatch') }}
+                      </div>
+
+                      <button
+                        v-for="sf in filteredSystemFonts"
+                        v-else
+                        :key="sf.family"
+                        type="button"
+                        class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition"
+                        :class="
+                          fontFamily === sf.family
+                            ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-ink)]'
+                            : 'text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                        "
+                        @click="selectFontFamily(sf.family)"
+                      >
+                        <div class="flex min-w-0 items-baseline gap-1.5">
+                          <span
+                            class="truncate"
+                            :style="{ fontFamily: buildFontStack(sf.family) }"
+                          >
+                            {{ sf.label }}
+                          </span>
+                          <span
+                            v-if="sf.label !== sf.family"
+                            class="truncate text-[10px] text-[var(--ink-muted)]"
+                          >
+                            {{ sf.family }}
+                          </span>
+                        </div>
+                        <Check
+                          v-if="fontFamily === sf.family"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Font Size Slider -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-medium text-[var(--ink-secondary)]">{{ t('settings.fontSize') }}</span>
+                    <span class="tabular-nums font-mono text-[var(--ink-muted)]">{{ fontSize }}px</span>
+                  </div>
+                  <div class="flex items-center gap-2.5">
+                    <span class="text-[10px] font-medium text-[var(--ink-muted)]">A</span>
+                    <input
+                      type="range"
+                      :min="MIN_FONT_SIZE"
+                      :max="MAX_FONT_SIZE"
+                      step="1"
+                      :value="fontSize"
+                      class="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
+                      @input="handleFontSizeInput"
+                    />
+                    <span class="text-sm font-semibold text-[var(--ink-secondary)]">A</span>
+                  </div>
+                </div>
+
+                <!-- Live Typography Preview Card -->
+                <div
+                  class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                  :style="{ fontFamily: activeFontStack }"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex min-w-0 items-center gap-1.5">
+                      <Video class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                      <span
+                        class="truncate font-semibold text-[var(--ink-strong)]"
+                        :style="{
+                          fontFamily: activeEditorialStack,
+                          fontSize: `${Math.round(fontSize * 0.875)}px`,
+                        }"
+                      >
+                        {{ t('settings.fontPreviewTitle') }}
+                      </span>
+                      <span class="shrink-0 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-ink)]">
+                        Q1
+                      </span>
+                    </div>
+                    <span
+                      class="tabular-nums shrink-0 text-[var(--ink-muted)]"
+                      :style="{ fontSize: `${Math.round(fontSize * 0.6875)}px` }"
+                    >
+                      {{ t('settings.fontPreviewTime') }}
+                    </span>
+                  </div>
+                  <p
+                    class="mt-1.5 leading-relaxed text-[var(--ink-secondary)]"
+                    :style="{ fontSize: `${Math.round(fontSize * 0.75)}px` }"
+                  >
+                    {{ t('settings.fontPreviewNote') }}
+                  </p>
+                </div>
+              </div>
+            </section>
           </div>
 
           <!-- Tab 3: Reminders -->
@@ -1368,9 +1675,12 @@ async function handleCheckUpdates() {
           <div v-else-if="activeTab === 'about'" class="space-y-4">
             <section class="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
               <div class="flex items-center gap-3">
-                <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                  <Calendar class="h-5 w-5" />
-                </div>
+                <img
+                  src="/icon.svg"
+                  :alt="t('app.name')"
+                  class="h-12 w-12 shrink-0 select-none"
+                  draggable="false"
+                />
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
                     <span class="font-editorial text-sm font-semibold text-[var(--ink-strong)]">

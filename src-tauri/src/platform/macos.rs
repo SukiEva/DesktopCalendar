@@ -1,4 +1,5 @@
-use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSWindow, NSWindowCollectionBehavior};
 use tauri::WebviewWindow;
 
 use crate::domain::WindowMode;
@@ -38,6 +39,11 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
                         | NSWindowCollectionBehavior::IgnoresCycle,
                 );
                 ns_window.setCanHide(false);
+                if let Some(mtm) = MainThreadMarker::new() {
+                    let app = NSApplication::sharedApplication(mtm);
+                    #[allow(deprecated)]
+                    app.activateIgnoringOtherApps(true);
+                }
                 ns_window.makeKeyAndOrderFront(None);
             }
         }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
@@ -36,9 +36,7 @@ fn resolve_data_dir(app: &tauri::App) -> std::path::PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-            }
+            let _ = commands::show_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -129,30 +127,62 @@ pub fn run() {
             }
 
             // System tray icon & menu
+            let (show_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
+                commands::tray_labels(&settings.window.locale);
+            let show_item = MenuItem::with_id(app, "show_app", show_lbl, true, None::<&str>)?;
             let toggle_item =
-                MenuItem::with_id(app, "toggle_mode", "切换浮起 / 嵌入桌面", true, None::<&str>)?;
+                MenuItem::with_id(app, "toggle_mode", toggle_lbl, true, None::<&str>)?;
             let settings_item =
-                MenuItem::with_id(app, "open_settings", "设置...", true, None::<&str>)?;
-            let quit_item =
-                MenuItem::with_id(app, "quit", "退出 DesktopCalendar", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let tray_menu =
-                Menu::with_items(app, &[&toggle_item, &settings_item, &sep, &quit_item])?;
+                MenuItem::with_id(app, "open_settings", settings_lbl, true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let autostart_item = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                autostart_lbl,
+                true,
+                settings.general.autostart,
+                None::<&str>,
+            )?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &toggle_item,
+                    &settings_item,
+                    &sep1,
+                    &autostart_item,
+                    &sep2,
+                    &quit_item,
+                ],
+            )?;
+
+            app.manage(commands::TrayMenuState {
+                show_item,
+                toggle_item,
+                settings_item,
+                autostart_item,
+                quit_item,
+            });
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
+                .show_menu_on_left_click(false)
                 .tooltip("DesktopCalendar")
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show_app" => {
+                        let _ = commands::show_main_window(app);
+                    }
                     "toggle_mode" => {
                         let _ = commands::toggle_window_mode_internal(app);
                     }
                     "open_settings" => {
-                        let _ = commands::apply_and_persist_window_mode(
-                            app,
-                            &app.state::<Arc<Database>>(),
-                            crate::domain::WindowMode::Floating,
-                        );
+                        let _ = commands::show_main_window(app);
                         let _ = app.emit("ui:open_settings", ());
+                    }
+                    "autostart" => {
+                        let _ = commands::toggle_autostart_from_tray(app);
                     }
                     "quit" => {
                         app.exit(0);
@@ -166,7 +196,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let _ = commands::toggle_window_mode_internal(tray.app_handle());
+                        let _ = commands::show_main_window(tray.app_handle());
                     }
                 });
             #[cfg(target_os = "macos")]
@@ -303,6 +333,7 @@ pub fn run() {
             commands::trigger_source_sync,
             commands::import_local_file,
             commands::check_for_updates,
+            commands::list_system_fonts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DesktopCalendar");

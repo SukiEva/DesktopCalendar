@@ -4,9 +4,11 @@ import {
   formatLocalDate,
   type AppSettings,
   type CreateTodoInput,
+  type FontFamilyId,
   type Locale,
   type SourceType,
   type SourceView,
+  type SystemFont,
   type ThemeMode,
   type Todo,
   type UpdateTodoInput,
@@ -44,7 +46,7 @@ export interface UpdateCheckResult {
   published_at: string | null;
 }
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.1.0';
 export const GITHUB_REPO_URL = 'https://github.com/SukiEva/DesktopCalendar';
 export const GITHUB_RELEASES_URL = 'https://github.com/SukiEva/DesktopCalendar/releases';
 export const GITHUB_ISSUES_URL = 'https://github.com/SukiEva/DesktopCalendar/issues';
@@ -92,6 +94,8 @@ let previewSettings: AppSettings = {
     light_theme: 'claude-light',
     dark_theme: 'claude-dark',
     locale: 'zh-CN',
+    font_family: 'system',
+    font_size: 16,
   },
   reminders: {
     default_meeting_minutes: 10,
@@ -345,6 +349,8 @@ export interface WindowLayoutPatch {
   light_theme?: string;
   dark_theme?: string;
   locale?: Locale;
+  font_family?: FontFamilyId;
+  font_size?: number;
 }
 
 export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> {
@@ -525,6 +531,24 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   };
 }
 
+export async function listSystemFonts(): Promise<SystemFont[]> {
+  if (isTauriRuntime()) {
+    return invoke<SystemFont[]>('list_system_fonts');
+  }
+  return [
+    { family: 'PingFang SC', label: '苹方-简' },
+    { family: 'Hiragino Sans GB', label: '冬青黑体简体中文' },
+    { family: 'Songti SC', label: '宋体-简' },
+    { family: 'Kaiti SC', label: '楷体-简' },
+    { family: 'SF Pro Text', label: 'SF Pro Text' },
+    { family: 'Helvetica Neue', label: 'Helvetica Neue' },
+    { family: 'Georgia', label: 'Georgia' },
+    { family: 'Menlo', label: 'Menlo' },
+    { family: 'Microsoft YaHei', label: '微软雅黑' },
+    { family: 'Segoe UI', label: 'Segoe UI' },
+  ];
+}
+
 export async function onTodosChanged(cb: () => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {
     return () => {};
@@ -546,4 +570,11 @@ export async function onOpenSettings(cb: () => void): Promise<UnlistenFn> {
     return () => {};
   }
   return listen('ui:open_settings', () => cb());
+}
+
+export async function onSettingsChanged(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen('settings:changed', () => cb());
 }
