@@ -61,6 +61,22 @@ const DOC_GROUPS = [
         shortFile: 'api-contracts.md',
       },
       {
+        id: 'plugin-development',
+        titleZh: '插件开发指南',
+        titleEn: 'Plugin Development',
+        file: 'content/plugin-development.md',
+        repoPath: 'docs/plugin-development.md',
+        shortFile: 'plugin-development.md',
+      },
+      {
+        id: 'plugin-system-spec',
+        titleZh: '插件架构与接口契约',
+        titleEn: 'Plugin System Spec',
+        file: 'content/plugin-system-spec.md',
+        repoPath: 'docs/plugin-system-spec.md',
+        shortFile: 'plugin-system-spec.md',
+      },
+      {
         id: 'data-model',
         titleZh: '数据模型与 Schema',
         titleEn: 'Data Model & Schema',
@@ -126,6 +142,24 @@ const EXTRA_DOCS = {
     repoPath: 'docs/adr/0005-tech-stack-and-rust-core-boundary.md',
     groupZh: '架构决策',
     groupEn: 'Architecture Decisions',
+  },
+  'adr/0006-plugin-system-architecture': {
+    id: 'adr/0006-plugin-system-architecture',
+    titleZh: 'ADR-0006 单向数据源插件系统架构',
+    titleEn: 'ADR-0006 Source Plugin System',
+    file: 'content/adr/0006-plugin-system-architecture.md',
+    repoPath: 'docs/adr/0006-plugin-system-architecture.md',
+    groupZh: '架构决策',
+    groupEn: 'Architecture Decisions',
+  },
+  glossary: {
+    id: 'glossary',
+    titleZh: '插件与领域术语表',
+    titleEn: 'Domain & Plugin Glossary',
+    file: 'content/glossary.md',
+    repoPath: 'docs/glossary.md',
+    groupZh: '使用与产品',
+    groupEn: 'Product & Guide',
   },
 };
 

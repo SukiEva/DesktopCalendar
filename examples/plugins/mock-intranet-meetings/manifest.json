@@ -1,0 +1,60 @@
+{
+  "apiVersion": 1,
+  "id": "mock-intranet-meetings",
+  "name": "公司内网会议（示例模板）",
+  "nameEn": "Corp Intranet Meetings (Template)",
+  "version": "1.0.0",
+  "description": "演示如何对接公司内网会议接口、携带 Cookie/Token 鉴权并转换为桌面日历会议事项",
+  "descriptionEn": "Template plugin demonstrating authenticated intranet meeting sync",
+  "author": "DesktopCalendar",
+  "entry": "index.js",
+  "permissions": {
+    "network": [
+      "*"
+    ]
+  },
+  "defaults": {
+    "pollIntervalMinutes": 15,
+    "windowPastDays": 7,
+    "windowFutureDays": 30,
+    "showInTodos": true
+  },
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "type": "string",
+      "label": "内网服务地址",
+      "labelEn": "Portal Base URL",
+      "placeholder": "https://meeting.corp.internal",
+      "placeholderEn": "https://meeting.corp.internal",
+      "required": true
+    },
+    {
+      "key": "credential",
+      "type": "secret",
+      "label": "登录凭据 (Cookie 或 Bearer Token)",
+      "labelEn": "Auth Credential (Cookie or Bearer Token)",
+      "placeholder": "Bearer xxx 或 SESSION=xxx",
+      "placeholderEn": "Bearer xxx or SESSION=xxx",
+      "required": true
+    },
+    {
+      "key": "authMode",
+      "type": "select",
+      "label": "鉴权方式",
+      "labelEn": "Auth Header Mode",
+      "default": "bearer",
+      "options": [
+        { "value": "bearer", "label": "Authorization 请求头", "labelEn": "Authorization Header" },
+        { "value": "cookie", "label": "Cookie 请求头", "labelEn": "Cookie Header" }
+      ]
+    },
+    {
+      "key": "includeOptional",
+      "type": "boolean",
+      "label": "包含可选参会会议",
+      "labelEn": "Include Optional Meetings",
+      "default": true
+    }
+  ]
+}
