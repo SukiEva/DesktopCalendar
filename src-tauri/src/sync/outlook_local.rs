@@ -251,7 +251,7 @@ mod win_com {
         DISPATCH_PROPERTYPUT, DISPPARAMS,
     };
     use windows::Win32::System::Ole::{GetActiveObject, DISPID_PROPERTYPUT};
-    use windows::Win32::System::Variant::{VT_BOOL, VT_BSTR, VT_DATE, VT_DISPATCH, VT_I4};
+    use windows::Win32::System::Variant::{VariantChangeType, VAR_CHANGE_FLAGS, VT_R8};
 
     use super::{ole_date_to_local_timestamp, RawOutlookAppointment};
     use crate::sync::SourceError;
@@ -385,43 +385,31 @@ mod win_com {
     }
 
     unsafe fn variant_as_dispatch(v: &VARIANT) -> Option<IDispatch> {
-        if v.Anonymous.Anonymous.vt == VT_DISPATCH {
-            (*v.Anonymous.Anonymous.Anonymous.pdispVal).clone()
-        } else {
-            None
-        }
+        IDispatch::try_from(v).ok()
     }
 
     unsafe fn variant_as_string(v: &VARIANT) -> String {
-        if v.Anonymous.Anonymous.vt == VT_BSTR {
-            v.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
-        } else {
-            String::new()
-        }
+        BSTR::try_from(v).map(|b| b.to_string()).unwrap_or_default()
     }
 
     unsafe fn variant_as_date(v: &VARIANT) -> Option<f64> {
-        if v.Anonymous.Anonymous.vt == VT_DATE {
-            Some(v.Anonymous.Anonymous.Anonymous.date)
+        if let Ok(val) = f64::try_from(v) {
+            return Some(val);
+        }
+        let mut dst = VARIANT::default();
+        if VariantChangeType(&mut dst, v, VAR_CHANGE_FLAGS(0), VT_R8).is_ok() {
+            f64::try_from(&dst).ok()
         } else {
             None
         }
     }
 
     unsafe fn variant_as_bool(v: &VARIANT) -> bool {
-        if v.Anonymous.Anonymous.vt == VT_BOOL {
-            v.Anonymous.Anonymous.Anonymous.boolVal.as_bool()
-        } else {
-            false
-        }
+        bool::try_from(v).unwrap_or(false)
     }
 
     unsafe fn variant_as_i32(v: &VARIANT) -> i32 {
-        if v.Anonymous.Anonymous.vt == VT_I4 {
-            v.Anonymous.Anonymous.Anonymous.lVal
-        } else {
-            0
-        }
+        i32::try_from(v).unwrap_or(0)
     }
 
     unsafe fn connect_outlook() -> Result<IDispatch, SourceError> {
