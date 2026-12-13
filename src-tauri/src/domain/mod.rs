@@ -141,6 +141,7 @@ pub enum SourceType {
     Ics,
     HttpPull,
     LocalPush,
+    OutlookLocal,
 }
 
 impl SourceType {
@@ -149,6 +150,7 @@ impl SourceType {
             Self::Ics => "ics",
             Self::HttpPull => "http_pull",
             Self::LocalPush => "local_push",
+            Self::OutlookLocal => "outlook_local",
         }
     }
 
@@ -157,6 +159,7 @@ impl SourceType {
             "ics" => Ok(Self::Ics),
             "http_pull" => Ok(Self::HttpPull),
             "local_push" => Ok(Self::LocalPush),
+            "outlook_local" => Ok(Self::OutlookLocal),
             other => Err(DomainError::Validation(format!("invalid source_type: {other}"))),
         }
     }

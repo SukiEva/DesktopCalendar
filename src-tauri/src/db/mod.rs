@@ -77,6 +77,55 @@ impl Database {
                 "ALTER TABLE todos ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
+
+        // Migration v2: allow `outlook_local` in `sources.source_type` CHECK constraint
+        let applied_v2: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 2",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v2.is_none() {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            let migrate_res: Result<(), rusqlite::Error> = (|| {
+                let tx = conn.unchecked_transaction()?;
+                tx.execute_batch(
+                    "CREATE TABLE sources_v2 (
+                        id               TEXT PRIMARY KEY,
+                        name             TEXT NOT NULL,
+                        source_type      TEXT NOT NULL CHECK (source_type IN ('ics', 'http_pull', 'local_push', 'outlook_local')),
+                        enabled          INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                        config_json      TEXT NOT NULL,
+                        last_sync_at     INTEGER,
+                        last_sync_status TEXT CHECK (last_sync_status IN ('ok', 'error')),
+                        last_sync_error  TEXT,
+                        created_at       INTEGER NOT NULL,
+                        updated_at       INTEGER NOT NULL
+                    );
+                    INSERT INTO sources_v2 (
+                        id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                    )
+                    SELECT
+                        id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                    FROM sources;
+                    DROP TABLE sources;
+                    ALTER TABLE sources_v2 RENAME TO sources;",
+                )?;
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
+                    params![Utc::now().timestamp()],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })();
+            let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+            migrate_res?;
+        }
         Ok(())
     }
 
@@ -826,5 +875,24 @@ mod tests {
         assert_eq!(remaining[0].title, "Done Item");
         assert!(remaining[0].source_id.is_none());
         assert!(remaining[0].external_id.is_none());
+    }
+
+    #[test]
+    fn migration_v2_allows_outlook_local_source() {
+        let db = Database::open_in_memory().unwrap();
+        let src = db
+            .create_source(CreateSourceInput {
+                name: "Classic Outlook".into(),
+                source_type: SourceType::OutlookLocal,
+                enabled: true,
+                config_json: serde_json::json!({
+                    "poll_interval_minutes": 10,
+                    "show_in_todos": true
+                }),
+            })
+            .unwrap();
+        assert_eq!(src.source_type, SourceType::OutlookLocal);
+        let fetched = db.get_source(&src.id).unwrap();
+        assert_eq!(fetched.source_type, SourceType::OutlookLocal);
     }
 }

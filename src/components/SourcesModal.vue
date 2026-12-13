@@ -56,6 +56,7 @@ import {
   checkForUpdates,
   createSource,
   deleteSource,
+  getPlatformCapabilities,
   getSettings,
   importLocalFile,
   listSources,
@@ -73,6 +74,7 @@ import {
   type AppSettings,
   type FontFamilyId,
   type Locale,
+  type PlatformCapabilities,
   type RemindMinutes,
   type SourceType,
   type SourceView,
@@ -106,6 +108,10 @@ type SettingsTab = 'general' | 'appearance' | 'reminders' | 'sources' | 'push' |
 const activeTab = ref<SettingsTab>('general');
 const sources = ref<SourceView[]>([]);
 const settings = ref<AppSettings | null>(null);
+const platformCaps = ref<PlatformCapabilities>({
+  os: 'web',
+  outlook_local_available: false,
+});
 const syncingId = ref<string | null>(null);
 const addingPresetId = ref<string | null>(null);
 const showAllIcsPresets = ref(false);
@@ -205,6 +211,7 @@ async function loadAll() {
 let unlistenSettingsChanged: (() => void) | null = null;
 
 onMounted(async () => {
+  platformCaps.value = await getPlatformCapabilities();
   unlistenSettingsChanged = await onSettingsChanged(() => {
     if (props.open) {
       void loadAll();
@@ -408,21 +415,31 @@ async function handleAddSource() {
           default_urgent: false,
           show_in_todos: false,
         }
-      : newType.value === 'http_pull'
+      : newType.value === 'outlook_local'
         ? {
-            url: newUrl.value.trim(),
-            method: 'GET',
-            headers: {},
             poll_interval_minutes: newPollMinutes.value,
+            window_past_days: 7,
+            window_future_days: 30,
+            exclude_declined: true,
             default_important: false,
             default_urgent: false,
             show_in_todos: true,
           }
-        : {
-            default_important: false,
-            default_urgent: false,
-            show_in_todos: true,
-          };
+        : newType.value === 'http_pull'
+          ? {
+              url: newUrl.value.trim(),
+              method: 'GET',
+              headers: {},
+              poll_interval_minutes: newPollMinutes.value,
+              default_important: false,
+              default_urgent: false,
+              show_in_todos: true,
+            }
+          : {
+              default_important: false,
+              default_urgent: false,
+              show_in_todos: true,
+            };
 
   await createSource({
     name: newName.value.trim(),
@@ -578,6 +595,8 @@ function sourceTypeLabel(src: SourceView): string {
       return t('settings.badgeIcs');
     case 'http_pull':
       return t('settings.badgeHttpPull');
+    case 'outlook_local':
+      return t('settings.badgeOutlookLocal');
     case 'local_push':
       return t('settings.badgeLocalPush');
   }
@@ -587,6 +606,18 @@ function triggerLocalImportPicker() {
   importInputRef.value?.click();
 }
 
+async function readFileWithBomDecoding(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
 async function handleLocalFileSelected(e: Event) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -594,12 +625,16 @@ async function handleLocalFileSelected(e: Event) {
   if (!file || importingFile.value) return;
 
   const lower = file.name.toLowerCase();
-  const format: 'ics' | 'json' = lower.endsWith('.json') ? 'json' : 'ics';
-  const displayName = file.name.replace(/\.(ics|json)$/i, '') || file.name;
+  const format: 'ics' | 'hol' | 'json' = lower.endsWith('.json')
+    ? 'json'
+    : lower.endsWith('.hol')
+      ? 'hol'
+      : 'ics';
+  const displayName = file.name.replace(/\.(ics|hol|json)$/i, '') || file.name;
 
   importingFile.value = true;
   try {
-    const content = await file.text();
+    const content = await readFileWithBomDecoding(file);
     const report = await importLocalFile({
       name: displayName,
       format,
@@ -1333,7 +1368,7 @@ async function handleCheckUpdates() {
                 <input
                   ref="importInputRef"
                   type="file"
-                  accept=".ics,.json"
+                  accept=".ics,.hol,.json"
                   class="hidden"
                   @change="handleLocalFileSelected"
                 />
@@ -1377,11 +1412,15 @@ async function handleCheckUpdates() {
                 >
                   <option value="ics">{{ t('settings.typeIcs') }}</option>
                   <option value="http_pull">{{ t('settings.typeHttpPull') }}</option>
+                  <option v-if="platformCaps.os === 'windows'" value="outlook_local">
+                    {{ t('settings.typeOutlookLocal') }}
+                  </option>
                 </select>
               </div>
 
               <div class="space-y-2">
                 <input
+                  v-if="newType !== 'outlook_local'"
                   v-model="newUrl"
                   type="url"
                   required
@@ -1392,6 +1431,21 @@ async function handleCheckUpdates() {
                   "
                   class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 />
+                <div
+                  v-else
+                  class="rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed"
+                  :class="
+                    platformCaps.outlook_local_available
+                      ? 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]'
+                      : 'border-[#C5503B]/30 bg-[#C5503B]/10 text-[#C5503B]'
+                  "
+                >
+                  {{
+                    platformCaps.outlook_local_available
+                      ? t('settings.outlookLocalHint')
+                      : t('settings.outlookLocalUnavailable')
+                  }}
+                </div>
                 <div class="flex items-center justify-between gap-2">
                   <label
                     class="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--ink-secondary)] select-none"

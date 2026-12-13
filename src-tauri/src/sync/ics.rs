@@ -88,11 +88,16 @@ impl TodoSource for IcsSource {
             .get(ETAG)
             .and_then(|v| v.to_str().ok())
             .map(ToString::to_string);
-        let body = resp.text().await?;
+        let bytes = resp.bytes().await?;
+        let body = crate::sync::hol::decode_text_bytes(&bytes);
 
-        let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
-        let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
-        let todos = parse_ics_to_todos(&body, window_start, window_end);
+        let todos = if crate::sync::hol::looks_like_hol(&self.config.url, &body) {
+            crate::sync::hol::parse_hol_to_todos(&body)
+        } else {
+            let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
+            let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
+            parse_ics_to_todos(&body, window_start, window_end)
+        };
 
         Ok(FetchOutcome {
             payload: Some(SyncPayload::FullSnapshot(todos)),

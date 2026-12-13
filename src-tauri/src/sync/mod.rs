@@ -1,5 +1,7 @@
+pub mod hol;
 pub mod http_pull;
 pub mod ics;
+pub mod outlook_local;
 
 use std::collections::HashSet;
 
@@ -102,6 +104,15 @@ impl SyncEngine {
                         .map_err(|e| SourceError::Parse(format!("invalid HTTP Pull config: {e}")))?;
                 let (di, du) = (cfg.default_important, cfg.default_urgent);
                 let provider = http_pull::HttpPullSource { config: cfg };
+                (provider.fetch(&ctx).await, di, du)
+            }
+            crate::domain::SourceType::OutlookLocal => {
+                let cfg: outlook_local::OutlookLocalConfig =
+                    serde_json::from_value(source.config_json.clone()).map_err(|e| {
+                        SourceError::Parse(format!("invalid Outlook Local config: {e}"))
+                    })?;
+                let (di, du) = (cfg.default_important, cfg.default_urgent);
+                let provider = outlook_local::OutlookLocalSource { config: cfg };
                 (provider.fetch(&ctx).await, di, du)
             }
             crate::domain::SourceType::LocalPush => {

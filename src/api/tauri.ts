@@ -6,6 +6,7 @@ import {
   type CreateTodoInput,
   type FontFamilyId,
   type Locale,
+  type PlatformCapabilities,
   type SourceType,
   type SourceView,
   type SystemFont,
@@ -440,7 +441,7 @@ export async function triggerSourceSync(id: string): Promise<SyncReport> {
 
 export async function importLocalFile(input: {
   name: string;
-  format: 'ics' | 'json';
+  format: 'ics' | 'hol' | 'json';
   content: string;
   show_in_todos?: boolean;
 }): Promise<SyncReport> {
@@ -529,6 +530,13 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
     release_notes: (data.body ?? '').trim(),
     published_at: data.published_at ?? null,
   };
+}
+
+export async function getPlatformCapabilities(): Promise<PlatformCapabilities> {
+  if (isTauriRuntime()) {
+    return invoke<PlatformCapabilities>('get_platform_capabilities');
+  }
+  return { os: 'web', outlook_local_available: false };
 }
 
 export async function listSystemFonts(): Promise<SystemFont[]> {

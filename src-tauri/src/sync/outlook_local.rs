@@ -1,0 +1,662 @@
+use async_trait::async_trait;
+#[cfg(any(target_os = "windows", test))]
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
+use serde::Deserialize;
+
+#[cfg(any(target_os = "windows", test))]
+use crate::domain::{Schedule, TodoKind};
+#[cfg(any(target_os = "windows", test))]
+use crate::sync::ExternalTodo;
+#[cfg(target_os = "windows")]
+use crate::sync::SyncPayload;
+use crate::sync::{FetchOutcome, SourceError, SyncContext, TodoSource};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OutlookLocalConfig {
+    #[serde(default = "default_poll_minutes")]
+    pub poll_interval_minutes: u32,
+    #[serde(default = "default_past_days")]
+    pub window_past_days: i64,
+    #[serde(default = "default_future_days")]
+    pub window_future_days: i64,
+    #[serde(default = "default_true")]
+    pub exclude_declined: bool,
+    #[serde(default)]
+    pub default_important: bool,
+    #[serde(default)]
+    pub default_urgent: bool,
+}
+
+fn default_poll_minutes() -> u32 {
+    10
+}
+fn default_past_days() -> i64 {
+    7
+}
+fn default_future_days() -> i64 {
+    30
+}
+fn default_true() -> bool {
+    true
+}
+
+pub struct OutlookLocalSource {
+    pub config: OutlookLocalConfig,
+}
+
+/// Returns true only on Windows when Classic Outlook (`Outlook.Application`) COM ProgID is registered.
+/// On macOS and Linux, no Outlook COM code is compiled and this always returns false.
+pub fn is_classic_outlook_available() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        win_com::is_progid_registered()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[async_trait]
+impl TodoSource for OutlookLocalSource {
+    fn source_type(&self) -> &'static str {
+        "outlook_local"
+    }
+
+    async fn fetch(&self, ctx: &SyncContext) -> Result<FetchOutcome, SourceError> {
+        #[cfg(target_os = "windows")]
+        {
+            let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
+            let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
+            let exclude_declined = self.config.exclude_declined;
+            let raw_items = tokio::task::spawn_blocking(move || {
+                win_com::fetch_calendar_appointments(window_start, window_end)
+            })
+            .await
+            .map_err(|e| SourceError::Parse(format!("Outlook COM task failed: {e}")))??;
+
+            let todos: Vec<ExternalTodo> = raw_items
+                .into_iter()
+                .filter_map(|raw| map_appointment_to_external_todo(&raw, exclude_declined))
+                .collect();
+
+            Ok(FetchOutcome {
+                payload: Some(SyncPayload::FullSnapshot(todos)),
+                next_etag: None,
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = ctx;
+            Err(SourceError::Parse(
+                "Local Classic Outlook sync is only supported on Windows".into(),
+            ))
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone)]
+pub(crate) struct RawOutlookAppointment {
+    pub entry_id: String,
+    pub global_id: String,
+    pub subject: String,
+    pub location: String,
+    pub start_ole: f64,
+    pub end_ole: f64,
+    pub all_day_event: bool,
+    pub is_recurring: bool,
+    /// Outlook OlMeetingStatus: 0 = NonMeeting, 1 = Meeting, 3 = Received, 5 = Canceled, 7 = ReceivedAndCanceled
+    pub meeting_status: i32,
+    /// Outlook OlResponseStatus: 0 = None, 1 = Organized, 2 = Tentative, 3 = Accepted, 4 = Declined, 5 = NotResponded
+    pub response_status: i32,
+}
+
+/// Converts a Windows OLE Automation DATE (days since 1899-12-30 in local time)
+/// into a `NaiveDateTime`.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn ole_date_to_naive(ole_days: f64) -> Option<NaiveDateTime> {
+    if !ole_days.is_finite() || ole_days < 1.0 || ole_days > 200_000.0 {
+        return None;
+    }
+    let epoch = NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
+    let whole_days = ole_days.trunc() as i64;
+    let frac_secs = (ole_days.fract() * 86_400.0).round() as i64;
+    Some(epoch + Duration::days(whole_days) + Duration::seconds(frac_secs))
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn ole_date_to_local_timestamp(ole_days: f64) -> Option<i64> {
+    let naive = ole_date_to_naive(ole_days)?;
+    let dt = Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&naive).latest())?;
+    Some(dt.timestamp())
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn extract_meeting_link(location: &str) -> String {
+    for token in location.split_whitespace() {
+        let trimmed = token.trim_matches(|c: char| {
+            matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';' | '"' | '\'')
+        });
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            return trimmed.to_string();
+        }
+    }
+    String::new()
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn map_appointment_to_external_todo(
+    raw: &RawOutlookAppointment,
+    exclude_declined: bool,
+) -> Option<ExternalTodo> {
+    let title = raw.subject.trim();
+    if title.is_empty() {
+        return None;
+    }
+
+    // Filter out canceled meetings (olMeetingCanceled = 5, olMeetingReceivedAndCanceled = 7)
+    if matches!(raw.meeting_status, 5 | 7) {
+        return None;
+    }
+    // Filter out declined meetings (olResponseDeclined = 4)
+    if exclude_declined && raw.response_status == 4 {
+        return None;
+    }
+
+    let start_naive = ole_date_to_naive(raw.start_ole)?;
+    let end_naive = ole_date_to_naive(raw.end_ole).unwrap_or(start_naive);
+
+    let link = extract_meeting_link(&raw.location);
+    let notes = raw.location.trim().to_string();
+
+    let (kind, schedule, instance_suffix) = if raw.all_day_event {
+        let start_d = start_naive.date();
+        // Outlook stores all-day End as midnight of the following day; convert to inclusive end_date
+        let end_d = if end_naive.date() > start_d
+            && end_naive.time() == chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap()
+        {
+            end_naive.date() - Duration::days(1)
+        } else if end_naive.date() >= start_d {
+            end_naive.date()
+        } else {
+            start_d
+        };
+        (
+            TodoKind::Task,
+            Schedule::AllDay {
+                start_date: start_d.format("%Y-%m-%d").to_string(),
+                end_date: end_d.format("%Y-%m-%d").to_string(),
+            },
+            start_d.format("%Y%m%d").to_string(),
+        )
+    } else {
+        let start_ts = ole_date_to_local_timestamp(raw.start_ole)?;
+        let raw_end_ts = ole_date_to_local_timestamp(raw.end_ole).unwrap_or(start_ts + 1800);
+        let end_ts = if raw_end_ts > start_ts {
+            raw_end_ts
+        } else {
+            start_ts + 1800
+        };
+        let is_meeting = raw.meeting_status != 0 || !link.is_empty();
+        (
+            if is_meeting {
+                TodoKind::Meeting
+            } else {
+                TodoKind::Task
+            },
+            Schedule::Timed {
+                start_at: start_ts,
+                end_at: Some(end_ts),
+            },
+            start_ts.to_string(),
+        )
+    };
+
+    let base_id = if !raw.global_id.trim().is_empty() {
+        raw.global_id.trim()
+    } else if !raw.entry_id.trim().is_empty() {
+        raw.entry_id.trim()
+    } else {
+        title
+    };
+    let external_id = if raw.is_recurring {
+        format!("outlook:{}:{}", base_id, instance_suffix)
+    } else {
+        format!("outlook:{}", base_id)
+    };
+
+    Some(ExternalTodo {
+        external_id,
+        title: title.to_string(),
+        notes,
+        link,
+        kind,
+        schedule,
+        important: None,
+        urgent: None,
+    })
+}
+
+#[cfg(target_os = "windows")]
+mod win_com {
+    use windows::core::{BSTR, GUID, Interface, PCWSTR, VARIANT};
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch,
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, DISPATCH_METHOD, DISPATCH_PROPERTYGET,
+        DISPATCH_PROPERTYPUT, DISPPARAMS,
+    };
+    use windows::Win32::System::Ole::{GetActiveObject, DISPID_PROPERTYPUT};
+    use windows::Win32::System::Variant::{VT_BOOL, VT_BSTR, VT_DATE, VT_DISPATCH, VT_I4};
+
+    use super::{ole_date_to_local_timestamp, RawOutlookAppointment};
+    use crate::sync::SourceError;
+
+    const OL_FOLDER_CALENDAR: i32 = 9;
+    const MAX_SCAN_ITEMS: usize = 5000;
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn is_progid_registered() -> bool {
+        let wide = to_wide_null("Outlook.Application");
+        unsafe { CLSIDFromProgID(PCWSTR(wide.as_ptr())).is_ok() }
+    }
+
+    struct ComGuard {
+        should_uninit: bool,
+    }
+
+    impl ComGuard {
+        fn init_sta() -> Result<Self, SourceError> {
+            unsafe {
+                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                if hr == S_OK || hr == S_FALSE {
+                    Ok(Self {
+                        should_uninit: true,
+                    })
+                } else if hr == RPC_E_CHANGED_MODE {
+                    Ok(Self {
+                        should_uninit: false,
+                    })
+                } else {
+                    Err(SourceError::Parse(format!(
+                        "COM initialization failed: {hr:?}"
+                    )))
+                }
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    unsafe fn get_dispid(disp: &IDispatch, name: &str) -> Result<i32, SourceError> {
+        let wide = to_wide_null(name);
+        let name_ptr = PCWSTR(wide.as_ptr());
+        let mut dispid = 0i32;
+        disp.GetIDsOfNames(&GUID::zeroed(), &name_ptr, 1, 0, &mut dispid)
+            .map_err(|e| SourceError::Parse(format!("Outlook COM GetIDsOfNames({name}): {e}")))?;
+        Ok(dispid)
+    }
+
+    unsafe fn invoke_method(
+        disp: &IDispatch,
+        name: &str,
+        mut args_in_call_order: Vec<VARIANT>,
+    ) -> Result<VARIANT, SourceError> {
+        let dispid = get_dispid(disp, name)?;
+        // COM IDispatch expects arguments in reverse order
+        args_in_call_order.reverse();
+        let params = DISPPARAMS {
+            rgvarg: if args_in_call_order.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                args_in_call_order.as_mut_ptr()
+            },
+            cArgs: args_in_call_order.len() as u32,
+            rgdispidNamedArgs: std::ptr::null_mut(),
+            cNamedArgs: 0,
+        };
+        let mut result = VARIANT::default();
+        disp.Invoke(
+            dispid,
+            &GUID::zeroed(),
+            0,
+            DISPATCH_METHOD,
+            &params,
+            Some(&mut result),
+            None,
+            None,
+        )
+        .map_err(|e| SourceError::Parse(format!("Outlook COM call {name} failed: {e}")))?;
+        Ok(result)
+    }
+
+    unsafe fn get_prop(disp: &IDispatch, name: &str) -> Result<VARIANT, SourceError> {
+        let dispid = get_dispid(disp, name)?;
+        let params = DISPPARAMS::default();
+        let mut result = VARIANT::default();
+        disp.Invoke(
+            dispid,
+            &GUID::zeroed(),
+            0,
+            DISPATCH_PROPERTYGET,
+            &params,
+            Some(&mut result),
+            None,
+            None,
+        )
+        .map_err(|e| SourceError::Parse(format!("Outlook COM get {name} failed: {e}")))?;
+        Ok(result)
+    }
+
+    unsafe fn put_prop(disp: &IDispatch, name: &str, mut value: VARIANT) -> Result<(), SourceError> {
+        let dispid = get_dispid(disp, name)?;
+        let mut named = DISPID_PROPERTYPUT;
+        let params = DISPPARAMS {
+            rgvarg: &mut value,
+            cArgs: 1,
+            rgdispidNamedArgs: &mut named,
+            cNamedArgs: 1,
+        };
+        disp.Invoke(
+            dispid,
+            &GUID::zeroed(),
+            0,
+            DISPATCH_PROPERTYPUT,
+            &params,
+            None,
+            None,
+            None,
+        )
+        .map_err(|e| SourceError::Parse(format!("Outlook COM set {name} failed: {e}")))?;
+        Ok(())
+    }
+
+    unsafe fn variant_as_dispatch(v: &VARIANT) -> Option<IDispatch> {
+        if v.Anonymous.Anonymous.vt == VT_DISPATCH {
+            (*v.Anonymous.Anonymous.Anonymous.pdispVal).clone()
+        } else {
+            None
+        }
+    }
+
+    unsafe fn variant_as_string(v: &VARIANT) -> String {
+        if v.Anonymous.Anonymous.vt == VT_BSTR {
+            v.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    unsafe fn variant_as_date(v: &VARIANT) -> Option<f64> {
+        if v.Anonymous.Anonymous.vt == VT_DATE {
+            Some(v.Anonymous.Anonymous.Anonymous.date)
+        } else {
+            None
+        }
+    }
+
+    unsafe fn variant_as_bool(v: &VARIANT) -> bool {
+        if v.Anonymous.Anonymous.vt == VT_BOOL {
+            v.Anonymous.Anonymous.Anonymous.boolVal.as_bool()
+        } else {
+            false
+        }
+    }
+
+    unsafe fn variant_as_i32(v: &VARIANT) -> i32 {
+        if v.Anonymous.Anonymous.vt == VT_I4 {
+            v.Anonymous.Anonymous.Anonymous.lVal
+        } else {
+            0
+        }
+    }
+
+    unsafe fn connect_outlook() -> Result<IDispatch, SourceError> {
+        let wide = to_wide_null("Outlook.Application");
+        let clsid = CLSIDFromProgID(PCWSTR(wide.as_ptr())).map_err(|_| {
+            SourceError::Parse(
+                "Classic Outlook is not installed or COM ProgID is unavailable".into(),
+            )
+        })?;
+
+        // Prefer attaching to an already-running Classic Outlook instance
+        let mut active_unk = None;
+        if GetActiveObject(&clsid, None, &mut active_unk).is_ok() {
+            if let Some(unk) = active_unk {
+                if let Ok(disp) = unk.cast::<IDispatch>() {
+                    return Ok(disp);
+                }
+            }
+        }
+
+        // Fall back to launching Classic Outlook COM server
+        CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER).map_err(|e| {
+            SourceError::Parse(format!(
+                "Failed to connect to Classic Outlook (ensure Classic Outlook is configured): {e}"
+            ))
+        })
+    }
+
+    pub fn fetch_calendar_appointments(
+        window_start: i64,
+        window_end: i64,
+    ) -> Result<Vec<RawOutlookAppointment>, SourceError> {
+        let _guard = ComGuard::init_sta()?;
+
+        unsafe {
+            let app = connect_outlook()?;
+            let ns_var = invoke_method(&app, "GetNamespace", vec![VARIANT::from(BSTR::from("MAPI"))])?;
+            let ns = variant_as_dispatch(&ns_var)
+                .ok_or_else(|| SourceError::Parse("Outlook MAPI namespace unavailable".into()))?;
+
+            let folder_var = invoke_method(
+                &ns,
+                "GetDefaultFolder",
+                vec![VARIANT::from(OL_FOLDER_CALENDAR)],
+            )?;
+            let folder = variant_as_dispatch(&folder_var)
+                .ok_or_else(|| SourceError::Parse("Outlook Calendar folder unavailable".into()))?;
+
+            let items_var = get_prop(&folder, "Items")?;
+            let items = variant_as_dispatch(&items_var)
+                .ok_or_else(|| SourceError::Parse("Outlook Calendar Items unavailable".into()))?;
+
+            // Sort ascending by [Start] before enabling IncludeRecurrences (required by Outlook OM)
+            let _ = invoke_method(
+                &items,
+                "Sort",
+                vec![
+                    VARIANT::from(BSTR::from("[Start]")),
+                    VARIANT::from(false),
+                ],
+            );
+            let _ = put_prop(&items, "IncludeRecurrences", VARIANT::from(true));
+
+            let mut out = Vec::new();
+            let mut scanned = 0usize;
+            let mut cur_var = invoke_method(&items, "GetFirst", vec![])?;
+
+            while let Some(item) = variant_as_dispatch(&cur_var) {
+                scanned += 1;
+                if scanned > MAX_SCAN_ITEMS {
+                    break;
+                }
+
+                let start_ole = get_prop(&item, "Start")
+                    .ok()
+                    .and_then(|v| variant_as_date(&v));
+                let end_ole = get_prop(&item, "End")
+                    .ok()
+                    .and_then(|v| variant_as_date(&v));
+
+                if let (Some(s_ole), Some(e_ole)) = (start_ole, end_ole) {
+                    if let (Some(s_ts), Some(e_ts)) = (
+                        ole_date_to_local_timestamp(s_ole),
+                        ole_date_to_local_timestamp(e_ole),
+                    ) {
+                        // Because items are sorted ascending by Start, once we pass window_end we can stop
+                        if s_ts > window_end {
+                            break;
+                        }
+                        if e_ts >= window_start {
+                            let subject = get_prop(&item, "Subject")
+                                .map(|v| variant_as_string(&v))
+                                .unwrap_or_default();
+                            let location = get_prop(&item, "Location")
+                                .map(|v| variant_as_string(&v))
+                                .unwrap_or_default();
+                            let entry_id = get_prop(&item, "EntryID")
+                                .map(|v| variant_as_string(&v))
+                                .unwrap_or_default();
+                            let global_id = get_prop(&item, "GlobalAppointmentID")
+                                .map(|v| variant_as_string(&v))
+                                .unwrap_or_default();
+                            let all_day_event = get_prop(&item, "AllDayEvent")
+                                .map(|v| variant_as_bool(&v))
+                                .unwrap_or(false);
+                            let is_recurring = get_prop(&item, "IsRecurring")
+                                .map(|v| variant_as_bool(&v))
+                                .unwrap_or(false);
+                            let meeting_status = get_prop(&item, "MeetingStatus")
+                                .map(|v| variant_as_i32(&v))
+                                .unwrap_or(0);
+                            let response_status = get_prop(&item, "ResponseStatus")
+                                .map(|v| variant_as_i32(&v))
+                                .unwrap_or(0);
+
+                            out.push(RawOutlookAppointment {
+                                entry_id,
+                                global_id,
+                                subject,
+                                location,
+                                start_ole: s_ole,
+                                end_ole: e_ole,
+                                all_day_event,
+                                is_recurring,
+                                meeting_status,
+                                response_status,
+                            });
+                        }
+                    }
+                }
+
+                cur_var = match invoke_method(&items, "GetNext", vec![]) {
+                    Ok(v) => v,
+                    Err(_) => break,
+                };
+            }
+
+            Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn naive_to_ole(y: i32, m: u32, d: u32, h: u32, min: u32) -> f64 {
+        let epoch = NaiveDate::from_ymd_opt(1899, 12, 30)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let target = NaiveDate::from_ymd_opt(y, m, d)
+            .unwrap()
+            .and_hms_opt(h, min, 0)
+            .unwrap();
+        let diff = target - epoch;
+        diff.num_seconds() as f64 / 86_400.0
+    }
+
+    #[test]
+    fn ole_date_conversion_and_all_day_mapping() {
+        let start_ole = naive_to_ole(2026, 12, 20, 0, 0);
+        let end_ole = naive_to_ole(2026, 12, 22, 0, 0);
+        let raw = RawOutlookAppointment {
+            entry_id: "E1".into(),
+            global_id: "G1".into(),
+            subject: "Offsite Retreat".into(),
+            location: "Hangzhou".into(),
+            start_ole,
+            end_ole,
+            all_day_event: true,
+            is_recurring: false,
+            meeting_status: 0,
+            response_status: 1,
+        };
+        let todo = map_appointment_to_external_todo(&raw, true).unwrap();
+        assert_eq!(todo.external_id, "outlook:G1");
+        assert_eq!(todo.kind, TodoKind::Task);
+        assert_eq!(
+            todo.schedule,
+            Schedule::AllDay {
+                start_date: "2026-12-20".into(),
+                end_date: "2026-12-21".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn filters_declined_and_canceled_and_extracts_meeting_link() {
+        let start_ole = naive_to_ole(2026, 12, 20, 14, 0);
+        let end_ole = naive_to_ole(2026, 12, 20, 15, 0);
+
+        let declined = RawOutlookAppointment {
+            entry_id: "E2".into(),
+            global_id: "G2".into(),
+            subject: "Declined Sync".into(),
+            location: "".into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 3,
+            response_status: 4,
+        };
+        assert!(map_appointment_to_external_todo(&declined, true).is_none());
+
+        let canceled = RawOutlookAppointment {
+            entry_id: "E3".into(),
+            global_id: "G3".into(),
+            subject: "Canceled Sync".into(),
+            location: "".into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 5,
+            response_status: 3,
+        };
+        assert!(map_appointment_to_external_todo(&canceled, true).is_none());
+
+        let recurring_meeting = RawOutlookAppointment {
+            entry_id: "E4".into(),
+            global_id: "G4".into(),
+            subject: "Weekly Architecture Sync".into(),
+            location: "Teams (https://teams.microsoft.com/l/meetup-join/abc)".into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: true,
+            meeting_status: 1,
+            response_status: 3,
+        };
+        let todo = map_appointment_to_external_todo(&recurring_meeting, true).unwrap();
+        assert_eq!(todo.kind, TodoKind::Meeting);
+        assert_eq!(todo.link, "https://teams.microsoft.com/l/meetup-join/abc");
+        assert!(todo.external_id.starts_with("outlook:G4:"));
+    }
+}

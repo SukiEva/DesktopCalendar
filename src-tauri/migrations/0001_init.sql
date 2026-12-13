@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 CREATE TABLE IF NOT EXISTS sources (
     id               TEXT PRIMARY KEY,
     name             TEXT NOT NULL,
-    source_type      TEXT NOT NULL CHECK (source_type IN ('ics', 'http_pull', 'local_push')),
+    source_type      TEXT NOT NULL CHECK (source_type IN ('ics', 'http_pull', 'local_push', 'outlook_local')),
     enabled          INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     config_json      TEXT NOT NULL,
     last_sync_at     INTEGER,

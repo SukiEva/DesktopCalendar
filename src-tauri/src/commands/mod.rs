@@ -486,6 +486,20 @@ pub fn open_external_url(url: String) -> Result<(), ApiError> {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PlatformCapabilities {
+    pub os: &'static str,
+    pub outlook_local_available: bool,
+}
+
+#[tauri::command]
+pub fn get_platform_capabilities() -> PlatformCapabilities {
+    PlatformCapabilities {
+        os: std::env::consts::OS,
+        outlook_local_available: crate::sync::outlook_local::is_classic_outlook_available(),
+    }
+}
+
 #[tauri::command]
 pub fn list_sources(db: State<'_, Arc<Database>>) -> Result<Vec<SourceView>, ApiError> {
     db.list_sources().map_err(ApiError::from)
@@ -590,6 +604,7 @@ fn parse_local_import_items(
                 window_end,
             ))
         }
+        "hol" => Ok(crate::sync::hol::parse_hol_to_todos(content)),
         "json" => {
             if let Ok(env) = serde_json::from_str::<JsonItemsEnvelope>(content) {
                 return Ok(env.items);
@@ -604,7 +619,7 @@ fn parse_local_import_items(
         }
         _ => Err(ApiError {
             code: "VALIDATION_ERROR".into(),
-            message: "unsupported file format (use .ics or .json)".into(),
+            message: "unsupported file format (use .ics, .hol, or .json)".into(),
         }),
     }
 }

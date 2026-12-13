@@ -9,7 +9,12 @@ export interface SystemFont {
   family: string;
   label: string;
 }
-export type SourceType = 'ics' | 'http_pull' | 'local_push';
+export type SourceType = 'ics' | 'http_pull' | 'local_push' | 'outlook_local';
+
+export interface PlatformCapabilities {
+  os: string;
+  outlook_local_available: boolean;
+}
 
 export type Schedule =
   | { kind: 'none' }
