@@ -791,41 +791,6 @@ img {
   flex-shrink: 0;
 }
 
-/* ==================== Metrics Strip ==================== */
-.metrics-strip {
-  margin-top: 64px;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  overflow: hidden;
-}
-
-.metric-item {
-  padding: 22px 24px;
-  border-right: 1px solid var(--border-subtle);
-}
-
-.metric-item:last-child {
-  border-right: none;
-}
-
-.metric-value {
-  font-family: var(--font-mono);
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  color: var(--ink-strong);
-  margin-bottom: 6px;
-}
-
-.metric-label {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-secondary);
-}
-
 /* ==================== Sections ==================== */
 .section {
   padding: 96px 0;
@@ -1638,7 +1603,12 @@ img {
   cursor: pointer;
 }
 
-/* ==================== MCP Section ==================== */
+/* ==================== Plugins & MCP Sections ==================== */
+.section-plugins {
+  border-top: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, transparent 0%, rgba(111, 163, 136, 0.03) 50%, transparent 100%);
+}
+
 .section-mcp {
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
@@ -2183,19 +2153,6 @@ img {
 
 /* ==================== Responsive Breakpoints ==================== */
 @media (max-width: 1024px) {
-  .metrics-strip {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .metric-item:nth-child(2) {
-    border-right: none;
-  }
-
-  .metric-item:nth-child(1),
-  .metric-item:nth-child(2) {
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
   .bento-span-5,
   .bento-span-7 {
     grid-column: span 12;
@@ -2290,19 +2247,6 @@ img {
 @media (max-width: 480px) {
   .brand-version {
     display: none;
-  }
-
-  .metrics-strip {
-    grid-template-columns: 1fr;
-  }
-
-  .metric-item {
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .metric-item:last-child {
-    border-bottom: none;
   }
 
   .hero-cta-group {

@@ -6,14 +6,14 @@
   <title>DesktopCalendar（桌面日历）— 贴在桌面上的四象限待办与日历</title>
   <meta
     name="description"
-    content="DesktopCalendar（桌面日历）是一款基于 Tauri v2 + Rust + Vue 3 的开源跨平台桌面四象限待办与日历应用。零轮询原生桌面嵌入，内置 38 国节假日与本机 MCP 服务，直连 Claude / Cursor / Codex。"
+    content="DesktopCalendar（桌面日历）是一款基于 Tauri v2 + Rust + Vue 3 的开源跨平台桌面四象限待办与日历应用。零轮询原生桌面嵌入，内置 QuickJS 数据源插件系统、38 国节假日与本机 MCP 服务，直连 Claude / Cursor / Codex。"
   />
   <meta name="theme-color" content="#09090B" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="DesktopCalendar — Four-Quadrant Todos, Calendar & Local MCP" />
+  <meta property="og:title" content="DesktopCalendar — Four-Quadrant Todos, Calendar, Plugins & Local MCP" />
   <meta
     property="og:description"
-    content="Minimalist desktop four-quadrant todos & calendar for macOS, Windows, and Linux. Zero-polling desktop embedding, 15 Code Agent themes, and built-in local MCP."
+    content="Minimalist desktop four-quadrant todos & calendar for macOS, Windows, and Linux. Zero-polling desktop embedding, QuickJS source plugins, 15 Code Agent themes, and built-in local MCP."
   />
   <meta property="og:image" content="./assets/screenshots/light-quadrant-month.png" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -62,12 +62,13 @@
         <img src="./assets/app-icon.svg" alt="DesktopCalendar Logo" class="brand-icon" width="28" height="28" />
         <span class="brand-text">
           <span class="brand-name" data-i18n="brand.name">桌面日历</span>
-          <span class="brand-version" id="nav-version">v0.1.0</span>
+          <span class="brand-version" id="nav-version">v0.1.2</span>
         </span>
       </a>
 
       <nav class="nav-links" aria-label="Primary Navigation">
         <a href="#features" class="nav-link" data-i18n="nav.features">特性</a>
+        <a href="#plugins" class="nav-link" data-i18n="nav.plugins">插件</a>
         <a href="#mcp" class="nav-link" data-i18n="nav.mcp">MCP</a>
         <a href="#download" class="nav-link" data-i18n="nav.download">下载</a>
         <a href="./docs/" class="nav-link" data-i18n="nav.docs">文档</a>
@@ -138,6 +139,7 @@
     <div class="mobile-nav" id="mobile-nav" hidden>
       <div class="container mobile-nav-inner">
         <a href="#features" class="mobile-nav-link" data-i18n="nav.features">特性</a>
+        <a href="#plugins" class="mobile-nav-link" data-i18n="nav.plugins">插件</a>
         <a href="#mcp" class="mobile-nav-link" data-i18n="nav.mcp">MCP</a>
         <a href="#download" class="mobile-nav-link" data-i18n="nav.download">下载</a>
         <a href="./docs/" class="mobile-nav-link" data-i18n="nav.docs">文档</a>
@@ -168,9 +170,9 @@
             class="eyebrow-pill"
           >
             <span class="eyebrow-dot" aria-hidden="true"></span>
-            <span data-i18n="hero.eyebrow">开源 · 本地优先 · 内置本机 MCP</span>
+            <span data-i18n="hero.eyebrow">开源 · 本地优先 · 插件扩展 · 本机 MCP</span>
             <span class="eyebrow-sep" aria-hidden="true">·</span>
-            <span class="eyebrow-ver" id="hero-version">v0.1.0</span>
+            <span class="eyebrow-ver" id="hero-version">v0.1.2</span>
           </a>
 
           <h1 class="hero-title">
@@ -179,7 +181,7 @@
           </h1>
 
           <p class="hero-subtitle" data-i18n="hero.subtitle">
-            围绕唯一的 Todo 实体，自然打通四象限、时间列表与月/周/日视图。零轮询原生嵌入桌面层，内置本机 MCP 服务直连 Claude、Cursor 与 Codex。
+            自然打通四象限、时间列表与月/周/日视图，零轮询原生嵌入桌面层。内置 QuickJS 数据源插件系统与本机 MCP 服务，既可对接内网会议与 OA，也能直连 Claude、Cursor 与 Codex。
           </p>
 
           <div class="hero-cta-group">
@@ -324,26 +326,6 @@
               </span>
               <span class="stage-caption-meta">Tauri v2 · Rust · Vue 3</span>
             </div>
-          </div>
-        </div>
-
-        <!-- Restrained Architecture Metrics Strip -->
-        <div class="metrics-strip">
-          <div class="metric-item">
-            <div class="metric-value">1</div>
-            <div class="metric-label" data-i18n="metrics.m1">唯一 Todo 实体，贯通任务、会议与三视图</div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-value">0%</div>
-            <div class="metric-label" data-i18n="metrics.m2">零轮询原生桌面嵌入，不占 Dock / 任务栏</div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-value">38</div>
-            <div class="metric-label" data-i18n="metrics.m3">国家/地区节假日预设 + ICS / JSON 单向同步</div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-value">8 + 3</div>
-            <div class="metric-label" data-i18n="metrics.m4">内置本机 MCP Tools 与实时只读 Resources</div>
           </div>
         </div>
       </div>
@@ -511,7 +493,7 @@
                 <div class="sf-chips">
                   <span class="sf-chip" data-i18n="bento.c4.src1">中国法定节假日（含调休）</span>
                   <span class="sf-chip" data-i18n="bento.c4.src2">37 地区 iCloud 假期</span>
-                  <span class="sf-chip">ICS / JSON / .hol</span>
+                  <span class="sf-chip">ICS / JSON / QuickJS 插件</span>
                 </div>
                 <div class="sf-fields" data-i18n="bento.c4.extFields">仅更新：标题 · 排期 · 类型 · 链接</div>
               </div>
@@ -631,6 +613,181 @@
               </div>
             </div>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- QuickJS Source Plugin System Section -->
+    <section class="section section-plugins" id="plugins">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-eyebrow" data-i18n="plugins.eyebrow">QUICKJS 数据源插件系统</div>
+          <h2 class="section-title" data-i18n="plugins.title">几行 JavaScript，把内网会议与业务日程拉上桌面</h2>
+          <p class="section-desc" data-i18n="plugins.desc">
+            内置轻量级 QuickJS 沙盒运行时，无需安装 Node 或 Python。支持 .zip 一键导入、声明式配置表单、试运行预览与凭据自动脱敏，轻松对接企业内网会议、OA、Jira 或任意私有 HTTP 接口。
+          </p>
+        </div>
+
+        <div class="mcp-layout">
+          <!-- Left: Plugin Code & Architecture Badges -->
+          <div class="mcp-code-column">
+            <div class="code-window">
+              <div class="code-window-bar">
+                <div class="window-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+
+                <div class="code-tabs" role="tablist" aria-label="Plugin Snippets">
+                  <button type="button" role="tab" class="code-tab is-active" data-plugin-tab="entry" aria-selected="true">
+                    index.js
+                  </button>
+                  <button type="button" role="tab" class="code-tab" data-plugin-tab="manifest" aria-selected="false">
+                    manifest.json
+                  </button>
+                </div>
+
+                <button type="button" class="copy-btn" id="plugin-copy-btn" aria-label="Copy plugin snippet">
+                  <svg class="icon-svg-sm icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <svg class="icon-svg-sm icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  <span class="copy-btn-text" id="plugin-copy-label" data-i18n="mcp.copy">复制</span>
+                </button>
+              </div>
+
+              <div class="code-body">
+                <pre class="code-block is-active" data-plugin-panel="entry"><code><span class="tok-comment">// Pull meetings from an internal API inside QuickJS sandbox</span>
+<span class="tok-cmd">export async function</span> sync(ctx) {
+  <span class="tok-cmd">const</span> res = <span class="tok-cmd">await</span> ctx.http.fetch(<span class="tok-str">`${ctx.config.endpoint}/meetings`</span>, {
+    headers: { Authorization: <span class="tok-str">`Bearer ${ctx.config.token}`</span> },
+  });
+  <span class="tok-cmd">const</span> data = JSON.parse(res.body);
+
+  <span class="tok-cmd">return</span> {
+    mode: <span class="tok-str">"full_snapshot"</span>,
+    items: data.meetings.map((m) =&gt; ({
+      external_id: String(m.id),
+      title: m.subject,
+      kind: <span class="tok-str">"meeting"</span>,
+      url: m.joinUrl,
+      schedule: { kind: <span class="tok-str">"timed"</span>, start: m.startAt, end: m.endAt },
+    })),
+  };
+}</code></pre>
+
+                <pre class="code-block" data-plugin-panel="manifest"><code>{
+  <span class="tok-key">"schema_version"</span>: 1,
+  <span class="tok-key">"id"</span>: <span class="tok-str">"corp.intranet-meetings"</span>,
+  <span class="tok-key">"name"</span>: <span class="tok-str">"Intranet Meetings"</span>,
+  <span class="tok-key">"version"</span>: <span class="tok-str">"0.1.0"</span>,
+  <span class="tok-key">"entry"</span>: <span class="tok-str">"index.js"</span>,
+  <span class="tok-key">"permissions"</span>: {
+    <span class="tok-key">"allowed_hosts"</span>: [<span class="tok-str">"oa.company.internal"</span>]
+  },
+  <span class="tok-key">"config_schema"</span>: [
+    { <span class="tok-key">"key"</span>: <span class="tok-str">"endpoint"</span>, <span class="tok-key">"type"</span>: <span class="tok-str">"url"</span>, <span class="tok-key">"required"</span>: true },
+    { <span class="tok-key">"key"</span>: <span class="tok-str">"token"</span>, <span class="tok-key">"type"</span>: <span class="tok-str">"secret"</span>, <span class="tok-key">"required"</span>: true }
+  ]
+}</code></pre>
+              </div>
+            </div>
+
+            <!-- Plugin Architecture Callout Strip -->
+            <div class="security-grid">
+              <div class="security-badge">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+                <span data-i18n="plugins.b1">内置 QuickJS 沙盒 · 零外部运行依赖</span>
+              </div>
+              <div class="security-badge">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                <span data-i18n="plugins.b2">域名白名单 + 凭据日志自动脱敏</span>
+              </div>
+              <div class="security-badge">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                  <path d="m3.3 7 8.7 5 8.7-5"></path>
+                  <path d="M12 22V12"></path>
+                </svg>
+                <span data-i18n="plugins.b3">.zip 一键导入 · 声明式配置表单</span>
+              </div>
+              <div class="security-badge">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <span data-i18n="plugins.b4">试运行预览 + 同步日志排查</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Plugin SDK & Workflow Reference -->
+          <div class="mcp-ref-column">
+            <div class="ref-card">
+              <div class="ref-card-head">
+                <span class="ref-card-title" data-i18n="plugins.sdkTitle">沙盒上下文 SDK</span>
+                <span class="ref-count">ctx</span>
+              </div>
+              <ul class="ref-list">
+                <li class="ref-item">
+                  <code class="ref-name">ctx.http.fetch</code>
+                  <span class="ref-desc" data-i18n="plugins.s.fetch">受域名白名单约束的原生 Rust HTTP 请求（支持系统根证书）</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name">ctx.config</code>
+                  <span class="ref-desc" data-i18n="plugins.s.config">自动渲染自 config_schema 的用户表单配置与密钥字段</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name">ctx.state</code>
+                  <span class="ref-desc" data-i18n="plugins.s.state">按来源隔离的持久化 KV 状态（游标、ETag、增量同步锚点）</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name">ctx.log</code>
+                  <span class="ref-desc" data-i18n="plugins.s.log">自动脱敏 secret 的结构化同步日志，内置日志面板随时查阅</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name">ctx.range</code>
+                  <span class="ref-desc" data-i18n="plugins.s.range">本次同步时间窗口（start / end）与当前时间戳</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="ref-card">
+              <div class="ref-card-head">
+                <span class="ref-card-title" data-i18n="plugins.useCasesTitle">典型接入场景</span>
+                <span class="ref-count" data-i18n="plugins.useCasesTag">只读单向</span>
+              </div>
+              <ul class="ref-list">
+                <li class="ref-item">
+                  <code class="ref-name ref-uri" data-i18n="plugins.u.oaKey">企业内网 / OA</code>
+                  <span class="ref-desc" data-i18n="plugins.u.oaDesc">同步内网会议室预约、审批截止日与排班表</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name ref-uri" data-i18n="plugins.u.issueKey">研发工单系统</code>
+                  <span class="ref-desc" data-i18n="plugins.u.issueDesc">拉取 Jira / Linear / GitLab 指派给我的截止任务</span>
+                </li>
+                <li class="ref-item">
+                  <code class="ref-name ref-uri" data-i18n="plugins.u.customKey">私有 HTTP / Webhook</code>
+                  <span class="ref-desc" data-i18n="plugins.u.customDesc">将任意自定义 JSON 接口映射为四象限与日历日程</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="download-footnote">
+          <a href="./docs/#plugin-development" class="text-link">
+            <span data-i18n="plugins.viewDocs">查看插件开发指南与 TypeScript SDK 类型定义</span>
+            <svg class="icon-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14M13 5l7 7-7 7"></path>
+            </svg>
+          </a>
         </div>
       </div>
     </section>
@@ -827,7 +984,7 @@
           <h2 class="section-title" data-i18n="download.title">全平台原生构建，即下即用</h2>
           <p class="section-desc">
             <span data-i18n="download.descPrefix">最新版本</span>
-            <strong class="release-ver-inline" id="download-version">v0.1.0</strong>
+            <strong class="release-ver-inline" id="download-version">v0.1.2</strong>
             <span id="download-date" class="release-date-inline"></span>
             <span data-i18n="download.descSuffix">· 基于 Tauri v2 原生打包，轻量低占用。</span>
           </p>
@@ -972,6 +1129,7 @@
             <span>Rust</span>
             <span>Vue 3</span>
             <span>SQLite</span>
+            <span>QuickJS</span>
           </div>
         </div>
 
@@ -991,6 +1149,11 @@
             <li>
               <a href="./docs/#development" data-i18n="footer.devDocs">
                 本地开发文档
+              </a>
+            </li>
+            <li>
+              <a href="./docs/#plugin-development" data-i18n="footer.pluginDocs">
+                插件开发指南
               </a>
             </li>
             <li>

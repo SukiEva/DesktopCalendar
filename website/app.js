@@ -5,7 +5,7 @@ const REPO_NAME = 'DesktopCalendar';
 const RELEASES_FALLBACK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const RELEASE_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const REPO_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}`;
-const DEFAULT_VERSION = 'v0.1.0';
+const DEFAULT_VERSION = 'v0.1.2';
 
 const STORAGE_THEME = 'dc_web_theme';
 const STORAGE_LANG = 'dc_web_lang';
@@ -259,22 +259,59 @@ claude mcp add --transport http desktop-calendar \\
   }'`,
 };
 
+const PLUGIN_SNIPPETS = {
+  entry: `// Pull meetings from an internal API inside QuickJS sandbox
+export async function sync(ctx) {
+  const res = await ctx.http.fetch(\`\${ctx.config.endpoint}/meetings\`, {
+    headers: { Authorization: \`Bearer \${ctx.config.token}\` },
+  });
+  const data = JSON.parse(res.body);
+
+  return {
+    mode: "full_snapshot",
+    items: data.meetings.map((m) => ({
+      external_id: String(m.id),
+      title: m.subject,
+      kind: "meeting",
+      url: m.joinUrl,
+      schedule: { kind: "timed", start: m.startAt, end: m.endAt },
+    })),
+  };
+}`,
+
+  manifest: `{
+  "schema_version": 1,
+  "id": "corp.intranet-meetings",
+  "name": "Intranet Meetings",
+  "version": "0.1.0",
+  "entry": "index.js",
+  "permissions": {
+    "allowed_hosts": ["oa.company.internal"]
+  },
+  "config_schema": [
+    { "key": "endpoint", "type": "url", "required": true },
+    { "key": "token", "type": "secret", "required": true }
+  ]
+}`,
+};
+
 // ==================== Translations (zh-CN & en-US) ====================
 const I18N = {
   'zh-CN': {
     pageTitle: 'DesktopCalendar（桌面日历）— 贴在桌面上的四象限待办与日历',
     'brand.name': '桌面日历',
     'nav.features': '特性',
+    'nav.plugins': '插件',
     'nav.mcp': 'MCP',
     'nav.download': '下载',
     'nav.docs': '文档',
     'nav.downloadCta': '下载',
 
-    'hero.eyebrow': '开源 · 本地优先 · 内置本机 MCP',
+    'hero.eyebrow': '开源 · 本地优先 · 插件扩展 · 本机 MCP',
     'hero.titleLine1': '贴在桌面上的四象限与日历',
     'hero.titleLine2': '也是 AI Agent 的本机日程中枢',
     'hero.subtitle':
-      '围绕唯一的 Todo 实体，自然打通四象限、时间列表与月/周/日视图。零轮询原生嵌入桌面层，内置本机 MCP 服务直连 Claude、Cursor 与 Codex。',
+      '自然打通四象限、时间列表与月/周/日视图，零轮询原生嵌入桌面层。内置 QuickJS 数据源插件系统与本机 MCP 服务，既可对接内网会议与 OA，也能直连 Claude、Cursor 与 Codex。',
     'hero.allPlatforms': '全部平台安装包',
     'hero.meta': '免费开源（MIT）· 数据仅存本机 SQLite · 无需账号登录',
 
@@ -287,11 +324,6 @@ const I18N = {
     'stage.caption.quadrant': 'Claude 暖白主题 · 四象限跨区拖拽排期与跨天连续日程月视图',
     'stage.caption.list': 'Claude 暖黑主题 · 时间分组待办列表与精准时段日视图',
     'stage.caption.themes': '外观设置面板 · 独立配置 6 套浅色与 9 套深色 Code Agent 主题',
-
-    'metrics.m1': '唯一 Todo 实体，贯通任务、会议与三视图',
-    'metrics.m2': '零轮询原生桌面嵌入，不占 Dock / 任务栏',
-    'metrics.m3': '国家/地区节假日预设 + ICS / JSON 单向同步',
-    'metrics.m4': '内置本机 MCP Tools 与实时只读 Resources',
 
     'features.eyebrow': '核心特性',
     'features.title': '克制的设计，只为桌面上的专注流',
@@ -357,6 +389,30 @@ const I18N = {
     'bento.c5.event': '15:00 产品评审会',
     'bento.c5.glassLabel': '玻璃透明度预览',
 
+    'plugins.eyebrow': 'QUICKJS 数据源插件系统',
+    'plugins.title': '几行 JavaScript，把内网会议与业务日程拉上桌面',
+    'plugins.desc':
+      '内置轻量级 QuickJS 沙盒运行时，无需安装 Node 或 Python。支持 .zip 一键导入、声明式配置表单、试运行预览与凭据自动脱敏，轻松对接企业内网会议、OA、Jira 或任意私有 HTTP 接口。',
+    'plugins.b1': '内置 QuickJS 沙盒 · 零外部运行依赖',
+    'plugins.b2': '域名白名单 + 凭据日志自动脱敏',
+    'plugins.b3': '.zip 一键导入 · 声明式配置表单',
+    'plugins.b4': '试运行预览 + 同步日志排查',
+    'plugins.sdkTitle': '沙盒上下文 SDK',
+    'plugins.s.fetch': '受域名白名单约束的原生 Rust HTTP 请求（支持系统根证书）',
+    'plugins.s.config': '自动渲染自 config_schema 的用户表单配置与密钥字段',
+    'plugins.s.state': '按来源隔离的持久化 KV 状态（游标、ETag、增量同步锚点）',
+    'plugins.s.log': '自动脱敏 secret 的结构化同步日志，内置日志面板随时查阅',
+    'plugins.s.range': '本次同步时间窗口（start / end）与当前时间戳',
+    'plugins.useCasesTitle': '典型接入场景',
+    'plugins.useCasesTag': '只读单向',
+    'plugins.u.oaKey': '企业内网 / OA',
+    'plugins.u.oaDesc': '同步内网会议室预约、审批截止日与排班表',
+    'plugins.u.issueKey': '研发工单系统',
+    'plugins.u.issueDesc': '拉取 Jira / Linear / GitLab 指派给我的截止任务',
+    'plugins.u.customKey': '私有 HTTP / Webhook',
+    'plugins.u.customDesc': '将任意自定义 JSON 接口映射为四象限与日历日程',
+    'plugins.viewDocs': '查看插件开发指南与 TypeScript SDK 类型定义',
+
     'mcp.eyebrow': 'AI AGENT 原生集成',
     'mcp.title': '让你的 AI 助手直接读写桌面日程',
     'mcp.desc':
@@ -401,6 +457,7 @@ const I18N = {
     'footer.userGuide': '用户使用指南',
     'footer.featureSpec': '功能特性规格',
     'footer.devDocs': '本地开发文档',
+    'footer.pluginDocs': '插件开发指南',
     'footer.apiContracts': 'MCP & HTTP 接口契约',
     'footer.dataModel': '数据模型与 Schema',
     'footer.designSystem': '设计语言规范',
@@ -426,16 +483,17 @@ const I18N = {
     pageTitle: 'DesktopCalendar — Four-Quadrant Todos, Calendar & Local MCP',
     'brand.name': 'DesktopCalendar',
     'nav.features': 'Features',
+    'nav.plugins': 'Plugins',
     'nav.mcp': 'MCP',
     'nav.download': 'Download',
     'nav.docs': 'Docs',
     'nav.downloadCta': 'Download',
 
-    'hero.eyebrow': 'Open Source · Local-First · Built-in MCP',
+    'hero.eyebrow': 'Open Source · Local-First · Source Plugins · Local MCP',
     'hero.titleLine1': 'Four-quadrant todos & calendar on your desktop.',
     'hero.titleLine2': 'And a local schedule hub for AI agents.',
     'hero.subtitle':
-      'Built around a single Todo entity connecting Eisenhower Quadrants, time-grouped lists, and Month/Week/Day views. Zero-polling desktop embedding with local MCP for Claude, Cursor, and Codex.',
+      'Connects Eisenhower Quadrants, time-grouped lists, and Month/Week/Day views with zero-polling desktop embedding. Built-in QuickJS source plugins & local MCP bridge intranet meetings, OA feeds, and Claude, Cursor, or Codex.',
     'hero.allPlatforms': 'All Platforms',
     'hero.meta': 'Free & MIT Open Source · Local SQLite Storage · No Account Required',
 
@@ -448,11 +506,6 @@ const I18N = {
     'stage.caption.quadrant': 'Claude Warm · Drag tasks across quadrants and schedule directly onto the month grid',
     'stage.caption.list': 'Claude Dark · Time-grouped task list paired with a focused hourly day timeline',
     'stage.caption.themes': 'Appearance Settings · Independently configure 6 light and 9 dark Code Agent themes',
-
-    'metrics.m1': 'Single Todo entity unifying tasks, meetings & all three views',
-    'metrics.m2': 'Zero-polling native desktop layer, hidden from Dock / Taskbar',
-    'metrics.m3': 'Country & region holiday presets + unidirectional ICS/JSON sync',
-    'metrics.m4': 'Built-in local MCP Tools & live read-only Resources',
 
     'features.eyebrow': 'CORE FEATURES',
     'features.title': 'Restrained design built for uninterrupted flow',
@@ -519,6 +572,30 @@ const I18N = {
     'bento.c5.event': '15:00 Design Review',
     'bento.c5.glassLabel': 'Glass Opacity Preview',
 
+    'plugins.eyebrow': 'QUICKJS SOURCE PLUGIN SYSTEM',
+    'plugins.title': 'Pull intranet meetings & custom feeds with plain JavaScript',
+    'plugins.desc':
+      'Powered by an embedded QuickJS sandbox with zero Node or Python dependencies. Supports one-click .zip install, declarative config forms, dry-run preview, and automatic secret redaction for intranet OA, Jira, or any private HTTP endpoint.',
+    'plugins.b1': 'Embedded QuickJS sandbox · Zero external runtime',
+    'plugins.b2': 'Host allowlist + automatic secret log redaction',
+    'plugins.b3': 'One-click .zip import · Declarative config forms',
+    'plugins.b4': 'Dry-run preview + built-in sync log viewer',
+    'plugins.sdkTitle': 'Sandbox Context SDK',
+    'plugins.s.fetch': 'Host-allowlisted native Rust HTTP client with OS root CAs',
+    'plugins.s.config': 'Auto-rendered form fields & masked secrets from config_schema',
+    'plugins.s.state': 'Per-source persistent KV store for cursors, ETags & sync anchors',
+    'plugins.s.log': 'Structured sync logs with automatic secret redaction in the UI',
+    'plugins.s.range': 'Sync time window (start / end) and current timestamp',
+    'plugins.useCasesTitle': 'Common Integrations',
+    'plugins.useCasesTag': 'Read-only Sync',
+    'plugins.u.oaKey': 'Intranet / OA',
+    'plugins.u.oaDesc': 'Sync corporate meeting rooms, approval deadlines & shift rosters',
+    'plugins.u.issueKey': 'Issue Trackers',
+    'plugins.u.issueDesc': 'Pull assigned due tasks from Jira, Linear, or self-hosted GitLab',
+    'plugins.u.customKey': 'Private HTTP / API',
+    'plugins.u.customDesc': 'Map any internal JSON endpoint directly into quadrants & calendar',
+    'plugins.viewDocs': 'Read Plugin Development Guide & TypeScript SDK types',
+
     'mcp.eyebrow': 'NATIVE AI AGENT INTEGRATION',
     'mcp.title': 'Let your AI agent read & update your desktop schedule',
     'mcp.desc':
@@ -564,6 +641,7 @@ const I18N = {
     'footer.userGuide': 'User Guide',
     'footer.featureSpec': 'Feature Specification',
     'footer.devDocs': 'Development Guide',
+    'footer.pluginDocs': 'Plugin Development Guide',
     'footer.apiContracts': 'MCP & HTTP API Contracts',
     'footer.dataModel': 'Data Model & Schema',
     'footer.designSystem': 'Design System',
@@ -599,6 +677,7 @@ const state = {
   theme: getInitialTheme(),
   os: detectOS(),
   activeStage: 'quadrant',
+  activePluginTab: 'entry',
   activeCodeTab: 'claude',
   activeStudioThemeId: 'claude-dark',
   studioOpacity: 92,
@@ -824,7 +903,69 @@ function applyStudioTheme(themeId) {
   }
 }
 
-// ==================== MCP Code Tabs & Copy ====================
+// ==================== Plugin & MCP Code Tabs & Copy ====================
+async function writeClipboard(text) {
+  if (!text) return false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    document.execCommand('copy');
+    ok = true;
+  } catch (_) {}
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function setActivePluginTab(tabKey) {
+  state.activePluginTab = tabKey;
+
+  document.querySelectorAll('[data-plugin-tab]').forEach((btn) => {
+    const active = btn.getAttribute('data-plugin-tab') === tabKey;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  document.querySelectorAll('[data-plugin-panel]').forEach((pre) => {
+    pre.classList.toggle('is-active', pre.getAttribute('data-plugin-panel') === tabKey);
+  });
+
+  resetPluginCopyButton();
+}
+
+let pluginCopyTimer = null;
+
+function resetPluginCopyButton() {
+  const copyBtn = document.getElementById('plugin-copy-btn');
+  const label = document.getElementById('plugin-copy-label');
+  if (copyBtn) copyBtn.classList.remove('is-copied');
+  if (label) label.textContent = t('mcp.copy');
+}
+
+async function copyActivePluginSnippet() {
+  const text = PLUGIN_SNIPPETS[state.activePluginTab] || '';
+  if (await writeClipboard(text)) {
+    const copyBtn = document.getElementById('plugin-copy-btn');
+    const label = document.getElementById('plugin-copy-label');
+    if (copyBtn) copyBtn.classList.add('is-copied');
+    if (label) label.textContent = t('mcp.copied');
+
+    clearTimeout(pluginCopyTimer);
+    pluginCopyTimer = setTimeout(resetPluginCopyButton, 2000);
+  }
+}
+
 function setActiveCodeTab(tabKey) {
   state.activeCodeTab = tabKey;
 
@@ -852,33 +993,7 @@ function resetCopyButton() {
 
 async function copyActiveSnippet() {
   const text = MCP_SNIPPETS[state.activeCodeTab] || '';
-  if (!text) return;
-
-  let ok = false;
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch (_) {
-      ok = false;
-    }
-  }
-
-  if (!ok) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-      ok = true;
-    } catch (_) {}
-    document.body.removeChild(ta);
-  }
-
-  if (ok) {
+  if (await writeClipboard(text)) {
     const copyBtn = document.getElementById('mcp-copy-btn');
     const label = document.getElementById('mcp-copy-label');
     if (copyBtn) copyBtn.classList.add('is-copied');
@@ -1086,6 +1201,7 @@ function init() {
   applyTheme(state.theme);
   applyLanguage(state.lang);
   setActiveStage('quadrant');
+  setActivePluginTab('entry');
   setActiveCodeTab('claude');
   initCardSpotlight();
 
@@ -1158,6 +1274,15 @@ function init() {
       applyStudioTheme(state.activeStudioThemeId);
     });
   }
+
+  // Plugin code tabs & copy
+  document.querySelectorAll('[data-plugin-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-plugin-tab');
+      if (key) setActivePluginTab(key);
+    });
+  });
+  document.getElementById('plugin-copy-btn')?.addEventListener('click', copyActivePluginSnippet);
 
   // MCP code tabs & copy
   document.querySelectorAll('[data-code-tab]').forEach((btn) => {
