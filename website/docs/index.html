@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>文档中心 — DesktopCalendar（桌面日历）</title>
+  <meta
+    name="description"
+    content="DesktopCalendar（桌面日历）在线文档中心：用户使用指南、功能特性规格、开发文档、MCP & HTTP 接口契约、数据模型与设计语言规范。"
+  />
+  <meta name="theme-color" content="#09090B" />
+
+  <link rel="icon" type="image/svg+xml" href="../assets/app-icon.svg" />
+  <link rel="apple-touch-icon" href="../assets/app-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem('dc_web_theme');
+        var theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#09090B' : '#FAF9F6');
+
+        var savedLang = localStorage.getItem('dc_web_lang');
+        var lang = savedLang === 'en-US' || savedLang === 'zh-CN' ? savedLang : 'zh-CN';
+        document.documentElement.lang = lang;
+      } catch (_) {}
+    })();
+  </script>
+
+  <link rel="stylesheet" href="../styles.css" />
+  <link rel="stylesheet" href="./docs.css" />
+</head>
+<body class="docs-body">
+  <!-- Subtle ambient atmosphere -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-glow ambient-glow-primary"></div>
+    <div class="ambient-grid"></div>
+  </div>
+
+  <!-- Top Frosted Glass Navigation -->
+  <header class="site-header docs-header" id="top">
+    <div class="docs-header-inner">
+      <div class="docs-header-left">
+        <button
+          type="button"
+          class="icon-btn docs-drawer-btn"
+          id="docs-drawer-btn"
+          aria-label="Toggle Docs Navigation"
+          aria-expanded="false"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+
+        <a href="../" class="brand" aria-label="DesktopCalendar Home">
+          <img src="../assets/app-icon.svg" alt="DesktopCalendar Logo" class="brand-icon" width="26" height="26" />
+          <span class="brand-text">
+            <span class="brand-name" data-i18n="brand.name">桌面日历</span>
+            <span class="brand-version docs-badge" data-i18n="docs.badge">Docs</span>
+          </span>
+        </a>
+      </div>
+
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="../" class="nav-link" data-i18n="nav.home">返回首页</a>
+        <a href="./" class="nav-link is-active" aria-current="page" data-i18n="nav.docs">文档</a>
+        <a href="../#download" class="nav-link" data-i18n="nav.download">下载</a>
+        <a
+          href="https://github.com/SukiEva/DesktopCalendar"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="nav-link"
+        >
+          GitHub
+        </a>
+      </nav>
+
+      <div class="header-actions">
+        <button
+          type="button"
+          class="icon-pill lang-toggle"
+          id="lang-toggle"
+          aria-label="Switch Language"
+        >
+          <span class="lang-opt" data-lang-opt="zh-CN">中</span>
+          <span class="lang-sep">/</span>
+          <span class="lang-opt" data-lang-opt="en-US">EN</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn theme-toggle"
+          id="theme-toggle"
+          aria-label="Toggle Theme"
+        >
+          <svg class="icon-svg icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-svg icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div class="docs-backdrop" id="docs-backdrop" hidden></div>
+
+  <!-- 3-Column Documentation Shell -->
+  <div class="docs-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="docs-sidebar" id="docs-sidebar" aria-label="Documentation Navigation">
+      <div class="docs-sidebar-head">
+        <span class="docs-sidebar-title" data-i18n="docs.sidebarTitle">文档目录</span>
+        <button type="button" class="icon-btn docs-drawer-close" id="docs-drawer-close" aria-label="Close Navigation">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="docs-nav" id="docs-nav"></nav>
+
+      <div class="docs-sidebar-footer">
+        <a href="../" class="docs-back-home">
+          <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6"></path>
+          </svg>
+          <span data-i18n="docs.backHome">返回官网首页</span>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Center Article Content -->
+    <main class="docs-main" id="docs-main">
+      <div class="docs-article-wrap">
+        <div class="docs-topbar">
+          <div class="docs-breadcrumb" id="docs-breadcrumb">
+            <span data-i18n="nav.docs">文档</span>
+            <span class="docs-breadcrumb-sep">/</span>
+            <span id="docs-breadcrumb-group"></span>
+            <span class="docs-breadcrumb-sep">/</span>
+            <span class="docs-breadcrumb-current" id="docs-breadcrumb-title"></span>
+          </div>
+
+          <a
+            href="https://github.com/SukiEva/DesktopCalendar"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="docs-edit-link"
+            id="docs-edit-top"
+          >
+            <svg class="icon-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+            <span data-i18n="docs.editOnGithub">在 GitHub 上编辑此页</span>
+          </a>
+        </div>
+
+        <article class="doc-prose" id="doc-content" aria-live="polite">
+          <div class="doc-loading" data-i18n="docs.loading">正在加载文档...</div>
+        </article>
+
+        <footer class="doc-footer">
+          <div class="doc-footer-meta">
+            <a
+              href="https://github.com/SukiEva/DesktopCalendar"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="docs-edit-link"
+              id="docs-edit-bottom"
+            >
+              <svg class="icon-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span data-i18n="docs.editOnGithub">在 GitHub 上编辑此页</span>
+            </a>
+            <span class="doc-source-file" id="doc-source-file"></span>
+          </div>
+
+          <nav class="doc-pager" id="doc-pager" aria-label="Document Pagination"></nav>
+        </footer>
+      </div>
+    </main>
+
+    <!-- Right On-This-Page TOC -->
+    <aside class="docs-toc" id="docs-toc-aside" aria-label="On This Page">
+      <div class="docs-toc-inner">
+        <div class="docs-toc-title" data-i18n="docs.onThisPage">本页目录</div>
+        <ul class="docs-toc-list" id="docs-toc-list"></ul>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./docs.js"></script>
+</body>
+</html>

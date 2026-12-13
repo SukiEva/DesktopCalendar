@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "website/**"
+      - "docs/**"
+      - "CONTEXT.md"
+      - "scripts/build-website.mjs"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,10 +33,13 @@ jobs:
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 
+      - name: Assemble website and single-source docs
+        run: node scripts/build-website.mjs _site
+
       - name: Upload website artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment

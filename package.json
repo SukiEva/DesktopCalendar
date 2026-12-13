@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "docs:build": "node scripts/build-website.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
