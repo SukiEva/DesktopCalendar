@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 44 44">
+  <!-- Clean monochrome macOS template tray icon (44x44 @2x) -->
+  <!-- Top binding pins -->
+  <rect x="13" y="4" width="3.5" height="7" rx="1.75" fill="#000000" />
+  <rect x="27.5" y="4" width="3.5" height="7" rx="1.75" fill="#000000" />
+
+  <!-- Outer rounded calendar frame -->
+  <rect
+    x="6"
+    y="8.5"
+    width="32"
+    height="30"
+    rx="6.5"
+    fill="none"
+    stroke="#000000"
+    stroke-width="3.2"
+  />
+
+  <!-- Header divider -->
+  <line x1="7" y1="16.5" x2="37" y2="16.5" stroke="#000000" stroke-width="2.8" />
+
+  <!-- Four balanced quadrant tiles -->
+  <rect x="12.5" y="21" width="7.2" height="5.2" rx="1.8" fill="#000000" />
+  <rect x="24.3" y="21" width="7.2" height="5.2" rx="1.8" fill="#000000" />
+  <rect x="12.5" y="29" width="7.2" height="5.2" rx="1.8" fill="#000000" />
+  <rect x="24.3" y="29" width="7.2" height="5.2" rx="1.8" fill="#000000" />
+</svg>
