@@ -32,4 +32,4 @@ Concise engineering & product rules for AI agents working on **DesktopCalendarï¼
 - **Checks**: Run `pnpm build` (`vue-tsc --noEmit && vite build`) and `cd src-tauri && cargo test` before committing.
 - **Preview**: `pnpm dev` runs browser preview (`http://localhost:1420`) with in-memory fallback in `src/api/tauri.ts`; `pnpm tauri dev` runs the native desktop app.
 - **Commits**: Split changes into feature-grouped Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `ci(...)`).
-- **CI**: `.github/workflows/ci-release.yml` tests & builds macOS (`arm64` + `x64`), Windows (NSIS/MSI + `portable.zip`), and Linux (`.deb`/`.rpm`/`.AppImage`).
+- **CI**: `.github/workflows/ci-release.yml` tests & builds macOS Universal (`.dmg`), Windows (NSIS `.exe` + `portable.zip`), and Linux (`.AppImage`).

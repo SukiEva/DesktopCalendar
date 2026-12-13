@@ -63,10 +63,10 @@
 
 ### 1. 下载安装
 前往 [Releases 页面](https://github.com/SukiEva/DesktopCalendar/releases) 下载对应平台版本：
-- **macOS**：`.dmg` 安装包（Apple Silicon & Intel）
-- **Windows 安装版**：NSIS `.exe` 或 `.msi` 安装程序
+- **macOS**：Universal `.dmg` 安装包（同时支持 Apple Silicon 与 Intel）
+- **Windows 安装版**：NSIS `.exe` 安装程序
 - **Windows 便携版**：`DesktopCalendar_<version>_x64_portable.zip`（解压即用，内置 `portable.flag`，数据保存在程序同级 `data/data.db`）
-- **Linux**：`.deb`、`.rpm` 或 `.AppImage`
+- **Linux**：`.AppImage`
 
 ### 2. 本地开发
 

@@ -65,7 +65,7 @@ pnpm build
 # 运行 Rust 全部单元测试与本机服务 E2E 测试
 cd src-tauri && cargo test
 
-# 打包当前平台安装包（macOS .dmg/.app，Windows .msi/.exe）
+# 打包当前平台安装包（macOS .dmg，Windows NSIS .exe，Linux .AppImage）
 pnpm tauri build
 ```
 
@@ -106,5 +106,5 @@ pnpm tauri build
 
 - 仓库配置了 GitHub Actions（`.github/workflows/`）：
   - 每次 push / PR 自动执行 `pnpm build` 与 `cargo test`。
-  - 推送形如 `v0.2.0` 的语义化 Tag 时自动触发 macOS + Windows 双平台构建并上传至 GitHub Releases，客户端「设置 → 关于 → 检查更新」会自动识别新版本。
+  - 推送形如 `v0.2.0` 的语义化 Tag 时自动触发全平台构建并上传至 GitHub Releases（macOS Universal `.dmg`、Windows NSIS `.exe` + 便携版 `.zip`、Linux `.AppImage`），客户端「设置 → 关于 → 检查更新」会自动识别新版本。
 - 提交信息请遵循 **Conventional Commits**（如 `feat(calendar): ...`、`fix(dnd): ...`、`docs(design): ...`）。
