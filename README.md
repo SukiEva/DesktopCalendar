@@ -2,15 +2,17 @@
 
 # DesktopCalendar（桌面日历）
 
-**面向 macOS 与 Windows 的极简桌面四象限待办与日历应用**
+**面向 macOS、Windows 与 Linux 的极简桌面四象限待办与日历应用**
 
+[![Website](https://img.shields.io/badge/Website-DesktopCalendar-D97757?style=flat)](https://sukieva.github.io/DesktopCalendar/)
+[![Docs](https://img.shields.io/badge/Docs-Online-5B8A72?style=flat)](https://sukieva.github.io/DesktopCalendar/docs/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](https://github.com/SukiEva/DesktopCalendar/releases)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vue.js&logoColor=white)](https://vuejs.org/)
 
-[用户指南](docs/user-guide.md) · [功能规格](docs/feature-spec.md) · [开发文档](docs/development.md) · [设计规范](docs/design-system.md) · [下载发行版](https://github.com/SukiEva/DesktopCalendar/releases)
+[官方网站](https://sukieva.github.io/DesktopCalendar/) · [在线文档中心](https://sukieva.github.io/DesktopCalendar/docs/) · [用户指南](https://sukieva.github.io/DesktopCalendar/docs/#user-guide) · [MCP 接口契约](https://sukieva.github.io/DesktopCalendar/docs/#api-contracts) · [下载发行版](https://github.com/SukiEva/DesktopCalendar/releases)
 
 </div>
 
@@ -47,13 +49,13 @@
   - 区分「任务」与「会议」：会议到达结束时间后一次性自动勾选完成（支持随时手动取消且不重复勾回）；定时排期发送系统原生提醒，启动时不补发历史提醒。
 - **零轮询原生桌面嵌入**
   - 默认嵌入桌面层并隐藏任务栏图标，支持托盘菜单与全局快捷键（默认 `Cmd/Ctrl + Shift + D`）一键切换「嵌入桌面 / 浮起置顶」，支持位置锁定、开机自启与自适应玻璃透明度。
-- **日历订阅 & 本地文件导入**
+- **日历订阅、本地导入 & Outlook 本机同步**
   - 内置开源中国法定节假日（含调休）及 37 个 Apple iCloud 地区公共假期，一键订阅；
-  - 支持自定义 **ICS 订阅**（Outlook / Apple / Google 日历）、**标准 JSON 接口** 以及 **本地 `.ics`/`.json` 文件导入**；
+  - 支持自定义 **ICS / `.hol` 订阅**（Outlook / Apple / Google 日历）、**标准 JSON 接口**、**本地 `.ics` / `.hol` / `.json` 文件导入**，以及 **Windows Classic Outlook 本地日历同步**；
   - 每个来源支持行内重命名、独立开关「自动同步」与「在待办显示」；单向同步绝不覆盖本地优先级、备注、提醒和完成状态。
-- **15 套 Code Agent 主题 & 中英文国际化**
-  - 独立配置浅色（6 套）与深色（9 套）配色（Claude / Codex / GitHub / Cursor / Linear / Vercel / Windsurf / Gemini / Raycast 风格），低透明度下自动补偿文字对比度；
-  - 完整支持 **中文 / English** 界面切换，内置基于 GitHub Releases 的检查更新。
+- **15 套 Code Agent 主题、系统字体 & 中英文国际化**
+  - 独立配置浅色（6 套）与深色（9 套）配色（Claude / Codex / GitHub / Cursor / Linear / Vercel / Windsurf / Gemini / Raycast 风格），支持搜索系统已安装字体与字号调节，低透明度下自动补偿文字对比度；
+  - 完整支持 **中文 / English** 界面切换，内置托盘单击唤起/右键自启菜单及基于 GitHub Releases 的检查更新。
 - **内置本机 MCP 与 REST 集成**
   - 默认关闭，开启后仅监听 `127.0.0.1` 并启用访问密钥鉴权；支持 **MCP Streamable HTTP (`2025-03-26`)**（8 个 Tools + 3 个实时 Resources）与本机 HTTP 推送，AI 操作实时同步刷新桌面界面。
 
@@ -62,7 +64,7 @@
 ## 快速开始
 
 ### 1. 下载安装
-前往 [Releases 页面](https://github.com/SukiEva/DesktopCalendar/releases) 下载对应平台版本：
+前往 [官方网站下载页](https://sukieva.github.io/DesktopCalendar/#download) 或 [GitHub Releases](https://github.com/SukiEva/DesktopCalendar/releases) 下载对应平台版本：
 - **macOS**：Universal `.dmg` 安装包（同时支持 Apple Silicon 与 Intel）
 - **Windows 安装版**：NSIS `.exe` 安装程序
 - **Windows 便携版**：`DesktopCalendar_<version>_x64_portable.zip`（解压即用，内置 `portable.flag`，数据保存在程序同级 `data/data.db`）
@@ -123,21 +125,23 @@ claude mcp add --transport http desktop-calendar http://127.0.0.1:17890/mcp \
 - **内置 Tools（8 个）**：`list_todos`、`get_today_agenda`、`create_todo`、`update_todo`、`complete_todo`、`delete_todo`、`list_sources`、`push_external_items`
 - **内置 Resources（3 个）**：`calendar://todos/today`、`calendar://todos/active`、`calendar://todos/quadrants`
 
-> 自定义标准 JSON 拉取与本机 HTTP 推送的完整请求示例请参阅 [docs/api-contracts.md](docs/api-contracts.md)。
+> 自定义标准 JSON 拉取与本机 HTTP 推送的完整请求示例请参阅 [在线接口契约文档](https://sukieva.github.io/DesktopCalendar/docs/#api-contracts)（源文件：[docs/api-contracts.md](docs/api-contracts.md)）。
 
 ---
 
 ## 文档索引
 
-| 文档 | 说明 |
-| --- | --- |
-| [用户使用指南](docs/user-guide.md) | 日常操作、视图交互、日历订阅、本地导入、主题与 AI 接入教程 |
-| [功能特性 Spec](docs/feature-spec.md) | 当前版本完整功能规格与行为约束 |
-| [开发文档](docs/development.md) | 项目结构、本地开发、测试构建、扩展指南与发布流程 |
-| [设计语言规范](docs/design-system.md) | 色彩 Token、圆角层级、滑块开关、按钮体系与弹窗规范 |
-| [数据模型与 Schema](docs/data-model.md) | SQLite 表结构、迁移与字段归属规则 |
-| [接口契约](docs/api-contracts.md) | Tauri IPC、TodoSource Trait、HTTP Pull / Push 与 MCP 契约 |
-| [领域术语表](CONTEXT.md) | 核心领域概念与命名约定 |
+所有文档均已托管于 **[在线文档中心](https://sukieva.github.io/DesktopCalendar/docs/)**（支持暗/亮主题、右侧目录导航与代码块一键复制），也可直接阅读仓库 Markdown 源文件：
+
+| 文档 | 在线阅读 | 说明 |
+| --- | --- | --- |
+| [用户使用指南](docs/user-guide.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#user-guide) | 日常操作、视图交互、日历订阅、本地导入、主题与 AI 接入教程 |
+| [功能特性 Spec](docs/feature-spec.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#feature-spec) | 当前版本完整功能规格与行为约束 |
+| [开发文档](docs/development.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#development) | 项目结构、本地开发、测试构建、扩展指南与发布流程 |
+| [设计语言规范](docs/design-system.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#design-system) | 色彩 Token、圆角层级、滑块开关、按钮体系与弹窗规范 |
+| [数据模型与 Schema](docs/data-model.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#data-model) | SQLite 表结构、迁移与字段归属规则 |
+| [接口契约](docs/api-contracts.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#api-contracts) | Tauri IPC、TodoSource Trait、HTTP Pull / Push 与 MCP 契约 |
+| [领域术语表](CONTEXT.md) | [在线阅读](https://sukieva.github.io/DesktopCalendar/docs/#context) | 核心领域概念与命名约定 |
 
 ---
 
