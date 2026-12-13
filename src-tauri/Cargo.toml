@@ -27,9 +27,12 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "gzip"] }
 axum = "0.8"
 fontdb = "0.24"
+rquickjs = { version = "0.9", features = ["futures", "loader"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

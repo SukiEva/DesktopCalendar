@@ -500,25 +500,71 @@ pub fn get_platform_capabilities() -> PlatformCapabilities {
     }
 }
 
+fn mask_plugin_source_view(
+    mut src: SourceView,
+    registry: &crate::plugins::registry::PluginRegistry,
+) -> SourceView {
+    if src.source_type == crate::domain::SourceType::Plugin {
+        let plugin_id = src
+            .config_json
+            .get("plugin_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let manifest = registry.get(plugin_id).map(|p| p.manifest);
+        src.config_json =
+            crate::plugins::redactor::mask_source_config(manifest.as_ref(), &src.config_json);
+    }
+    src
+}
+
 #[tauri::command]
-pub fn list_sources(db: State<'_, Arc<Database>>) -> Result<Vec<SourceView>, ApiError> {
-    db.list_sources().map_err(ApiError::from)
+pub fn list_sources(
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+) -> Result<Vec<SourceView>, ApiError> {
+    let sources = db.list_sources().map_err(ApiError::from)?;
+    Ok(sources
+        .into_iter()
+        .map(|s| mask_plugin_source_view(s, &registry))
+        .collect())
 }
 
 #[tauri::command]
 pub fn create_source(
     db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
     input: CreateSourceInput,
 ) -> Result<SourceView, ApiError> {
-    db.create_source(input).map_err(ApiError::from)
+    let created = db.create_source(input).map_err(ApiError::from)?;
+    Ok(mask_plugin_source_view(created, &registry))
 }
 
 #[tauri::command]
 pub fn update_source(
     db: State<'_, Arc<Database>>,
-    input: UpdateSourceInput,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+    mut input: UpdateSourceInput,
 ) -> Result<SourceView, ApiError> {
-    db.update_source(input).map_err(ApiError::from)
+    if let Some(ref incoming_cfg) = input.config_json {
+        if let Ok(existing) = db.get_source(&input.id) {
+            if existing.source_type == crate::domain::SourceType::Plugin {
+                let plugin_id = incoming_cfg
+                    .get("plugin_id")
+                    .or_else(|| existing.config_json.get("plugin_id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let manifest = registry.get(plugin_id).map(|p| p.manifest);
+                let merged = crate::plugins::redactor::merge_secret_updates(
+                    manifest.as_ref(),
+                    &existing.config_json,
+                    incoming_cfg,
+                );
+                input.config_json = Some(merged);
+            }
+        }
+    }
+    let updated = db.update_source(input).map_err(ApiError::from)?;
+    Ok(mask_plugin_source_view(updated, &registry))
 }
 
 #[tauri::command]
@@ -537,13 +583,23 @@ pub async fn trigger_source_sync(
     app: AppHandle,
     db: State<'_, Arc<Database>>,
     http_client: State<'_, reqwest::Client>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
     id: String,
 ) -> Result<SyncReport, ApiError> {
     let _ = app.emit(
         "sources:sync_status",
         serde_json::json!({ "source_id": id, "status": "syncing" }),
     );
-    match SyncEngine::sync_pull_source(&db, &id, http_client.inner().clone()).await {
+    let source_type = db
+        .get_source(&id)
+        .map_err(ApiError::from)?
+        .source_type;
+    let sync_res = if source_type == crate::domain::SourceType::Plugin {
+        crate::plugins::provider::sync_plugin_source(&db, &registry, &id).await
+    } else {
+        SyncEngine::sync_pull_source(&db, &id, http_client.inner().clone()).await
+    };
+    match sync_res {
         Ok(report) => {
             let _ = app.emit(
                 "sources:sync_status",
@@ -573,6 +629,243 @@ pub async fn trigger_source_sync(
             })
         }
     }
+}
+
+fn build_plugin_list_response(
+    db: &Database,
+    registry: &crate::plugins::registry::PluginRegistry,
+) -> crate::plugins::PluginListResponse {
+    let sources = db.list_sources().unwrap_or_default();
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for src in sources {
+        if src.source_type == crate::domain::SourceType::Plugin {
+            if let Some(pid) = src.config_json.get("plugin_id").and_then(|v| v.as_str()) {
+                *counts.entry(pid.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    let plugins = registry
+        .list_installed()
+        .into_iter()
+        .map(|p| {
+            let source_count = counts.get(&p.manifest.id).copied().unwrap_or(0);
+            let wildcard_network = p
+                .manifest
+                .permissions
+                .network
+                .iter()
+                .any(|pat| pat.trim() == "*");
+            crate::plugins::PluginSummary {
+                manifest: p.manifest,
+                source_count,
+                wildcard_network,
+            }
+        })
+        .collect();
+    crate::plugins::PluginListResponse {
+        plugins,
+        errors: registry.list_errors(),
+        plugins_dir: registry.plugins_dir().to_string_lossy().into_owned(),
+    }
+}
+
+#[tauri::command]
+pub fn list_plugins(
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+) -> Result<crate::plugins::PluginListResponse, ApiError> {
+    Ok(build_plugin_list_response(&db, &registry))
+}
+
+#[tauri::command]
+pub fn reload_plugins(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+) -> Result<crate::plugins::PluginListResponse, ApiError> {
+    registry.reload();
+    let resp = build_plugin_list_response(&db, &registry);
+    let _ = app.emit("plugins:changed", serde_json::json!({ "reason": "reload" }));
+    Ok(resp)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPackageInput {
+    pub path: Option<String>,
+    pub zip_bytes: Option<Vec<u8>>,
+}
+
+#[tauri::command]
+pub fn inspect_plugin_package(
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+    input: PluginPackageInput,
+) -> Result<crate::plugins::installer::PluginInspectResult, ApiError> {
+    let res = if let Some(bytes) = input.zip_bytes {
+        crate::plugins::installer::inspect_zip_bytes(&bytes, &registry)
+    } else if let Some(path) = input.path {
+        crate::plugins::installer::inspect_package(std::path::Path::new(path.trim()), &registry)
+    } else {
+        Err("either path or zipBytes must be provided".into())
+    };
+    res.map_err(|message| ApiError {
+        code: "PLUGIN_INSPECT_FAILED".into(),
+        message,
+    })
+}
+
+#[tauri::command]
+pub fn install_plugin_package(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+    input: PluginPackageInput,
+) -> Result<crate::plugins::PluginListResponse, ApiError> {
+    let res = if let Some(bytes) = input.zip_bytes {
+        crate::plugins::installer::install_zip_bytes(&bytes, &registry)
+    } else if let Some(path) = input.path {
+        crate::plugins::installer::install_package(std::path::Path::new(path.trim()), &registry)
+    } else {
+        Err("either path or zipBytes must be provided".into())
+    };
+    res.map_err(|message| ApiError {
+        code: "PLUGIN_INSTALL_FAILED".into(),
+        message,
+    })?;
+    let _ = app.emit("plugins:changed", serde_json::json!({ "reason": "install" }));
+    Ok(build_plugin_list_response(&db, &registry))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallPluginInput {
+    pub plugin_id: String,
+    #[serde(default)]
+    pub delete_sources: bool,
+}
+
+#[tauri::command]
+pub fn uninstall_plugin(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+    input: UninstallPluginInput,
+) -> Result<crate::plugins::PluginListResponse, ApiError> {
+    crate::plugins::installer::uninstall_plugin(&input.plugin_id, &registry).map_err(
+        |message| ApiError {
+            code: "PLUGIN_UNINSTALL_FAILED".into(),
+            message,
+        },
+    )?;
+
+    if let Ok(sources) = db.list_sources() {
+        let mut deleted_any = false;
+        for src in sources {
+            if src.source_type == crate::domain::SourceType::Plugin {
+                let pid = src
+                    .config_json
+                    .get("plugin_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if pid == input.plugin_id {
+                    if input.delete_sources {
+                        let _ = db.delete_source(&src.id);
+                        deleted_any = true;
+                    } else {
+                        let missing_err =
+                            crate::plugins::provider::format_plugin_missing_error(&input.plugin_id);
+                        let _ = db.record_source_sync_status(&src.id, false, Some(&missing_err));
+                    }
+                }
+            }
+        }
+        if deleted_any {
+            let _ = app.emit("todos:changed", TodosChangedPayload { reason: "sync" });
+        }
+    }
+
+    let _ = app.emit("plugins:changed", serde_json::json!({ "reason": "uninstall" }));
+    Ok(build_plugin_list_response(&db, &registry))
+}
+
+#[tauri::command]
+pub fn open_plugins_dir(
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+) -> Result<(), ApiError> {
+    let dir = registry.plugins_dir();
+    let _ = std::fs::create_dir_all(dir);
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(dir).status();
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(dir).status();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open").arg(dir).status();
+
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Ok(()), // explorer on Windows can exit 1 even when folder opened
+        Err(e) => Err(ApiError {
+            code: "OPEN_DIR_FAILED".into(),
+            message: e.to_string(),
+        }),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestPluginSourceInput {
+    pub plugin_id: String,
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub plugin_config: serde_json::Value,
+    #[serde(default = "default_test_past_days")]
+    pub window_past_days: i64,
+    #[serde(default = "default_test_future_days")]
+    pub window_future_days: i64,
+    #[serde(default)]
+    pub allow_insecure_tls: bool,
+}
+
+fn default_test_past_days() -> i64 {
+    7
+}
+fn default_test_future_days() -> i64 {
+    30
+}
+
+#[tauri::command]
+pub async fn test_plugin_source(
+    db: State<'_, Arc<Database>>,
+    registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
+    input: TestPluginSourceInput,
+) -> Result<crate::plugins::runtime::PluginTestRunOutput, ApiError> {
+    crate::plugins::provider::test_plugin_source_config(
+        &db,
+        &registry,
+        &input.plugin_id,
+        input.source_id.as_deref(),
+        input.plugin_config,
+        input.window_past_days,
+        input.window_future_days,
+        input.allow_insecure_tls,
+    )
+    .await
+    .map_err(|message| ApiError {
+        code: "PLUGIN_TEST_FAILED".into(),
+        message,
+    })
+}
+
+#[tauri::command]
+pub fn get_plugin_source_logs(
+    db: State<'_, Arc<Database>>,
+    source_id: String,
+) -> Result<Vec<crate::plugins::PluginLogEntry>, ApiError> {
+    let val = db.get_plugin_sync_logs(&source_id).map_err(ApiError::from)?;
+    Ok(serde_json::from_value(val).unwrap_or_default())
 }
 
 #[derive(Debug, Deserialize)]

@@ -2,6 +2,7 @@ pub mod commands;
 pub mod db;
 pub mod domain;
 pub mod platform;
+pub mod plugins;
 pub mod server;
 pub mod sync;
 
@@ -64,9 +65,13 @@ pub fn run() {
                 .build()
                 .expect("failed to build reqwest client");
             let push_mgr = LocalPushServerManager::new();
+            let plugin_registry = Arc::new(plugins::registry::PluginRegistry::new(
+                data_dir.join("plugins"),
+            ));
 
             app.manage(db);
             app.manage(http_client);
+            app.manage(plugin_registry);
             push_mgr.reconfigure(app.handle().clone(), &settings.local_push);
             app.manage(push_mgr);
 
@@ -266,7 +271,7 @@ pub fn run() {
                 }
             });
 
-            // Background scheduler: poll enabled ICS / HTTP Pull sources every 60s
+            // Background scheduler: poll enabled ICS / HTTP Pull / Plugin sources every 60s
             let sync_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -275,12 +280,33 @@ pub fn run() {
                     let now = Utc::now().timestamp();
                     let db = sync_handle.state::<Arc<Database>>();
                     let client = sync_handle.state::<reqwest::Client>().inner().clone();
+                    let registry =
+                        sync_handle.state::<Arc<plugins::registry::PluginRegistry>>();
                     let Ok(sources) = db.list_sources() else {
                         continue;
                     };
                     for src in sources {
                         if !src.enabled || src.source_type == SourceType::LocalPush {
                             continue;
+                        }
+                        if src.source_type == SourceType::Plugin {
+                            let pid = src
+                                .config_json
+                                .get("plugin_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if registry.get(pid).is_none() {
+                                let missing_err =
+                                    plugins::provider::format_plugin_missing_error(pid);
+                                if src.last_sync_error.as_deref() != Some(missing_err.as_str()) {
+                                    let _ = db.record_source_sync_status(
+                                        &src.id,
+                                        false,
+                                        Some(&missing_err),
+                                    );
+                                }
+                                continue;
+                            }
                         }
                         let poll_mins = src
                             .config_json
@@ -293,9 +319,12 @@ pub fn run() {
                             Some(last) => now - last >= poll_mins * 60,
                         };
                         if is_due {
-                            if let Ok(report) =
+                            let sync_res = if src.source_type == SourceType::Plugin {
+                                plugins::provider::sync_plugin_source(&db, &registry, &src.id).await
+                            } else {
                                 SyncEngine::sync_pull_source(&db, &src.id, client.clone()).await
-                            {
+                            };
+                            if let Ok(report) = sync_res {
                                 if report.created + report.updated + report.deleted > 0 {
                                     let _ = sync_handle.emit(
                                         "todos:changed",
@@ -335,6 +364,14 @@ pub fn run() {
             commands::check_for_updates,
             commands::list_system_fonts,
             commands::get_platform_capabilities,
+            commands::list_plugins,
+            commands::reload_plugins,
+            commands::inspect_plugin_package,
+            commands::install_plugin_package,
+            commands::uninstall_plugin,
+            commands::open_plugins_dir,
+            commands::test_plugin_source,
+            commands::get_plugin_source_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DesktopCalendar");

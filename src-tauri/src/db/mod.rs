@@ -126,6 +126,68 @@ impl Database {
             let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
             migrate_res?;
         }
+
+        // Migration v3: allow `plugin` in `sources.source_type` CHECK constraint
+        // and add `plugin_source_state` & `plugin_sync_logs` tables.
+        let applied_v3: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 3",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v3.is_none() {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            let migrate_res: Result<(), rusqlite::Error> = (|| {
+                let tx = conn.unchecked_transaction()?;
+                tx.execute_batch(
+                    "CREATE TABLE sources_v3 (
+                        id               TEXT PRIMARY KEY,
+                        name             TEXT NOT NULL,
+                        source_type      TEXT NOT NULL CHECK (source_type IN ('ics', 'http_pull', 'local_push', 'outlook_local', 'plugin')),
+                        enabled          INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                        config_json      TEXT NOT NULL,
+                        last_sync_at     INTEGER,
+                        last_sync_status TEXT CHECK (last_sync_status IN ('ok', 'error')),
+                        last_sync_error  TEXT,
+                        created_at       INTEGER NOT NULL,
+                        updated_at       INTEGER NOT NULL
+                    );
+                    INSERT INTO sources_v3 (
+                        id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                    )
+                    SELECT
+                        id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                    FROM sources;
+                    DROP TABLE sources;
+                    ALTER TABLE sources_v3 RENAME TO sources;
+
+                    CREATE TABLE IF NOT EXISTS plugin_source_state (
+                        source_id  TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+                        state_json TEXT NOT NULL DEFAULT '{}',
+                        updated_at INTEGER NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS plugin_sync_logs (
+                        source_id  TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+                        logs_json  TEXT NOT NULL DEFAULT '[]',
+                        updated_at INTEGER NOT NULL
+                    );",
+                )?;
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
+                    params![Utc::now().timestamp()],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })();
+            let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+            migrate_res?;
+        }
         Ok(())
     }
 
@@ -548,6 +610,83 @@ impl Database {
                     Ok(false)
                 }
             }
+        })
+    }
+    pub fn get_plugin_source_state(&self, source_id: &str) -> Result<serde_json::Map<String, serde_json::Value>, DomainError> {
+        self.with_conn(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT state_json FROM plugin_source_state WHERE source_id = ?1",
+                    params![source_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match raw {
+                Some(s) => match serde_json::from_str::<serde_json::Value>(&s) {
+                    Ok(serde_json::Value::Object(map)) => Ok(map),
+                    _ => Ok(serde_json::Map::new()),
+                },
+                None => Ok(serde_json::Map::new()),
+            }
+        })
+    }
+
+    pub fn save_plugin_source_state(
+        &self,
+        source_id: &str,
+        state: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), DomainError> {
+        let serialized = serde_json::to_string(&serde_json::Value::Object(state.clone()))
+            .map_err(|e| DomainError::Validation(format!("invalid plugin state json: {e}")))?;
+        if serialized.len() > 64 * 1024 {
+            return Err(DomainError::Validation(
+                "plugin state exceeds 64 KB limit".into(),
+            ));
+        }
+        let now = Utc::now().timestamp();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO plugin_source_state (source_id, state_json, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(source_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at",
+                params![source_id, serialized, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get_plugin_sync_logs(&self, source_id: &str) -> Result<serde_json::Value, DomainError> {
+        self.with_conn(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT logs_json FROM plugin_sync_logs WHERE source_id = ?1",
+                    params![source_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match raw {
+                Some(s) => Ok(serde_json::from_str(&s).unwrap_or_else(|_| serde_json::json!([]))),
+                None => Ok(serde_json::json!([])),
+            }
+        })
+    }
+
+    pub fn save_plugin_sync_logs(
+        &self,
+        source_id: &str,
+        logs_json: &serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let serialized = serde_json::to_string(logs_json)
+            .map_err(|e| DomainError::Validation(format!("invalid plugin logs json: {e}")))?;
+        let now = Utc::now().timestamp();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO plugin_sync_logs (source_id, logs_json, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(source_id) DO UPDATE SET logs_json = excluded.logs_json, updated_at = excluded.updated_at",
+                params![source_id, serialized, now],
+            )?;
+            Ok(())
         })
     }
 }

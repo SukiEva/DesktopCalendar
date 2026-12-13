@@ -30,6 +30,7 @@ pub struct ExternalTodo {
     pub urgent: Option<bool>,
 }
 
+#[derive(Debug)]
 pub enum SyncPayload {
     FullSnapshot(Vec<ExternalTodo>),
     UpsertOnly(Vec<ExternalTodo>),
@@ -118,6 +119,11 @@ impl SyncEngine {
             crate::domain::SourceType::LocalPush => {
                 return Err(SourceError::Parse(
                     "local_push sources are updated via HTTP push, not pulled".into(),
+                ));
+            }
+            crate::domain::SourceType::Plugin => {
+                return Err(SourceError::Parse(
+                    "plugin sources must be synced via sync_plugin_source".into(),
                 ));
             }
         };
