@@ -7,6 +7,11 @@ import {
   type FontFamilyId,
   type Locale,
   type PlatformCapabilities,
+  type PluginInspectResult,
+  type PluginListResponse,
+  type PluginLogEntry,
+  type PluginSummary,
+  type PluginTestRunOutput,
   type SourceType,
   type SourceView,
   type SystemFont,
@@ -51,6 +56,8 @@ export const APP_VERSION = '0.1.1';
 export const GITHUB_REPO_URL = 'https://github.com/SukiEva/DesktopCalendar';
 export const GITHUB_RELEASES_URL = 'https://github.com/SukiEva/DesktopCalendar/releases';
 export const GITHUB_ISSUES_URL = 'https://github.com/SukiEva/DesktopCalendar/issues';
+export const PLUGIN_DOCS_URL =
+  'https://calendar.sukiu.top/docs/#plugin-development';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -585,4 +592,214 @@ export async function onSettingsChanged(cb: () => void): Promise<UnlistenFn> {
     return () => {};
   }
   return listen('settings:changed', () => cb());
+}
+
+export async function onPluginsChanged(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen('plugins:changed', () => cb());
+}
+
+// Browser preview mock state for plugins
+let previewPlugins: PluginSummary[] = [
+  {
+    manifest: {
+      apiVersion: 1,
+      id: 'corp-meeting-demo',
+      name: '公司内网会议（示例）',
+      nameEn: 'Corp Intranet Meetings (Demo)',
+      version: '1.0.0',
+      description: '从公司内网会议接口拉取日程并自动转换为会议待办',
+      descriptionEn: 'Fetch meetings from internal company portal and sync as meetings',
+      author: 'DesktopCalendar',
+      entry: 'index.js',
+      permissions: {
+        network: ['https://meeting.corp.internal/*'],
+      },
+      defaults: {
+        pollIntervalMinutes: 15,
+        windowPastDays: 7,
+        windowFutureDays: 30,
+        showInTodos: true,
+      },
+      configSchema: [
+        {
+          key: 'baseUrl',
+          type: 'string',
+          label: '内网服务地址',
+          labelEn: 'Portal Base URL',
+          placeholder: 'https://meeting.corp.internal',
+          placeholderEn: 'https://meeting.corp.internal',
+          required: true,
+        },
+        {
+          key: 'cookie',
+          type: 'secret',
+          label: '登录凭据',
+          labelEn: 'Auth Credential',
+          placeholder: 'SESSION=...',
+          placeholderEn: 'SESSION=...',
+          required: true,
+        },
+        {
+          key: 'includeOptional',
+          type: 'boolean',
+          label: '包含可选参会',
+          labelEn: 'Include Optional Meetings',
+          default: true,
+        },
+      ],
+    },
+    sourceCount: 0,
+    wildcardNetwork: false,
+  },
+];
+
+function previewPluginListResponse(): PluginListResponse {
+  const plugins = previewPlugins.map((p) => ({
+    ...p,
+    sourceCount: previewSources.filter(
+      (s) => s.source_type === 'plugin' && s.config_json?.plugin_id === p.manifest.id,
+    ).length,
+  }));
+  return {
+    plugins,
+    errors: [],
+    pluginsDir: '~/Library/Application Support/DesktopCalendar/plugins',
+  };
+}
+
+export async function listPlugins(): Promise<PluginListResponse> {
+  if (isTauriRuntime()) {
+    return invoke<PluginListResponse>('list_plugins');
+  }
+  return previewPluginListResponse();
+}
+
+export async function reloadPlugins(): Promise<PluginListResponse> {
+  if (isTauriRuntime()) {
+    return invoke<PluginListResponse>('reload_plugins');
+  }
+  return previewPluginListResponse();
+}
+
+export interface PluginPackageInput {
+  path?: string;
+  zipBytes?: number[];
+}
+
+export async function inspectPluginPackage(
+  input: PluginPackageInput,
+): Promise<PluginInspectResult> {
+  if (isTauriRuntime()) {
+    return invoke<PluginInspectResult>('inspect_plugin_package', { input });
+  }
+  const demo = previewPlugins[0].manifest;
+  return {
+    manifest: demo,
+    isUpgrade: true,
+    existingVersion: demo.version,
+    wildcardNetwork: false,
+  };
+}
+
+export async function installPluginPackage(
+  input: PluginPackageInput,
+): Promise<PluginListResponse> {
+  if (isTauriRuntime()) {
+    return invoke<PluginListResponse>('install_plugin_package', { input });
+  }
+  return previewPluginListResponse();
+}
+
+export async function uninstallPlugin(
+  pluginId: string,
+  deleteSources: boolean,
+): Promise<PluginListResponse> {
+  if (isTauriRuntime()) {
+    return invoke<PluginListResponse>('uninstall_plugin', {
+      input: { pluginId, deleteSources },
+    });
+  }
+  previewPlugins = previewPlugins.filter((p) => p.manifest.id !== pluginId);
+  if (deleteSources) {
+    previewSources = previewSources.filter(
+      (s) => !(s.source_type === 'plugin' && s.config_json?.plugin_id === pluginId),
+    );
+  }
+  return previewPluginListResponse();
+}
+
+export async function openPluginsDir(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('open_plugins_dir');
+  }
+}
+
+export interface TestPluginSourceInput {
+  pluginId: string;
+  sourceId?: string;
+  pluginConfig: Record<string, unknown>;
+  windowPastDays?: number;
+  windowFutureDays?: number;
+  allowInsecureTls?: boolean;
+}
+
+export async function testPluginSource(
+  input: TestPluginSourceInput,
+): Promise<PluginTestRunOutput> {
+  if (isTauriRuntime()) {
+    return invoke<PluginTestRunOutput>('test_plugin_source', { input });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    ok: true,
+    message: 'OK (2 items)',
+    usedDryRunSync: true,
+    mode: 'full',
+    totalItems: 2,
+    previewItems: [
+      {
+        external_id: 'demo-1',
+        title: '研发周会',
+        notes: '3F 会议室 A',
+        link: 'https://meeting.corp.internal/room/1',
+        kind: 'meeting',
+        schedule: { kind: 'timed', start_at: now + 3600, end_at: now + 7200 },
+        important: null,
+        urgent: null,
+      },
+      {
+        external_id: 'demo-2',
+        title: '季度评审同步',
+        notes: '线上会议',
+        link: '',
+        kind: 'meeting',
+        schedule: { kind: 'timed', start_at: now + 10800, end_at: now + 14400 },
+        important: null,
+        urgent: null,
+      },
+    ],
+    logs: [
+      {
+        timestamp: now,
+        level: 'info',
+        message: 'Fetched 2 meetings from portal (credential: [REDACTED])',
+      },
+    ],
+  };
+}
+
+export async function getPluginSourceLogs(sourceId: string): Promise<PluginLogEntry[]> {
+  if (isTauriRuntime()) {
+    return invoke<PluginLogEntry[]>('get_plugin_source_logs', { sourceId });
+  }
+  return [
+    {
+      timestamp: Math.floor(Date.now() / 1000) - 120,
+      level: 'info',
+      message: 'Synced 2 meetings successfully',
+    },
+  ];
 }

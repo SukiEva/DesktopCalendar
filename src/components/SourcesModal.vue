@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  FileText,
   Globe,
   Info,
   Monitor,
@@ -14,8 +15,10 @@ import {
   Palette,
   Pencil,
   Plus,
+  Puzzle,
   RefreshCw,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sun,
   Terminal,
@@ -26,6 +29,8 @@ import {
   X,
 } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
+import PluginConfigForm from '@/components/PluginConfigForm.vue';
+import PluginsTab from '@/components/PluginsTab.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import {
   BUILTIN_ICS_PRESETS,
@@ -57,10 +62,13 @@ import {
   createSource,
   deleteSource,
   getPlatformCapabilities,
+  getPluginSourceLogs,
   getSettings,
   importLocalFile,
+  listPlugins,
   listSources,
   listSystemFonts,
+  onPluginsChanged,
   onSettingsChanged,
   openExternalUrl,
   regeneratePushToken,
@@ -75,6 +83,10 @@ import {
   type FontFamilyId,
   type Locale,
   type PlatformCapabilities,
+  type PluginListResponse,
+  type PluginLogEntry,
+  type PluginManifest,
+  type PluginSummary,
   type RemindMinutes,
   type SourceType,
   type SourceView,
@@ -103,10 +115,11 @@ const emit = defineEmits<{
   'update:locale': [locale: Locale];
 }>();
 
-type SettingsTab = 'general' | 'appearance' | 'reminders' | 'sources' | 'push' | 'about';
+type SettingsTab = 'general' | 'appearance' | 'reminders' | 'sources' | 'plugins' | 'push' | 'about';
 
 const activeTab = ref<SettingsTab>('general');
 const sources = ref<SourceView[]>([]);
+const pluginData = ref<PluginListResponse>({ plugins: [], errors: [], pluginsDir: '' });
 const settings = ref<AppSettings | null>(null);
 const platformCaps = ref<PlatformCapabilities>({
   os: 'web',
@@ -137,6 +150,151 @@ const newType = ref<SourceType>('ics');
 const newUrl = ref('');
 const newAutoSync = ref(true);
 const newPollMinutes = ref(15);
+
+// Plugin source creation & inline edit/logs state
+const newSourceSelectValue = ref<string>('ics');
+const selectedPluginId = ref<string>('');
+const newPluginConfig = ref<Record<string, unknown>>({});
+const newPluginPastDays = ref(7);
+const newPluginFutureDays = ref(30);
+const newPluginAllowInsecureTls = ref(false);
+
+const configuringSourceId = ref<string | null>(null);
+const editPluginConfig = ref<Record<string, unknown>>({});
+const editPluginPastDays = ref(7);
+const editPluginFutureDays = ref(30);
+const editPluginAllowInsecureTls = ref(false);
+const savingPluginConfig = ref(false);
+
+const logsSourceId = ref<string | null>(null);
+const activeSourceLogs = ref<PluginLogEntry[]>([]);
+const loadingLogs = ref(false);
+
+const selectedPluginManifest = computed<PluginManifest | null>(() => {
+  if (newType.value !== 'plugin' || !selectedPluginId.value) return null;
+  return (
+    pluginData.value.plugins.find((p) => p.manifest.id === selectedPluginId.value)?.manifest ??
+    null
+  );
+});
+
+function buildDefaultPluginConfig(manifest: PluginManifest): Record<string, unknown> {
+  const cfg: Record<string, unknown> = {};
+  for (const field of manifest.configSchema ?? []) {
+    if (field.default !== undefined && field.default !== null) {
+      cfg[field.key] = field.default;
+    } else if (field.type === 'boolean') {
+      cfg[field.key] = false;
+    } else if (field.type === 'select' && field.options && field.options.length > 0) {
+      cfg[field.key] = field.options[0].value;
+    } else {
+      cfg[field.key] = '';
+    }
+  }
+  return cfg;
+}
+
+function handleSourceTypeSelectChange(value: string) {
+  newSourceSelectValue.value = value;
+  if (value.startsWith('plugin:')) {
+    const pid = value.slice('plugin:'.length);
+    newType.value = 'plugin';
+    selectedPluginId.value = pid;
+    const found = pluginData.value.plugins.find((p) => p.manifest.id === pid);
+    if (found) {
+      newPluginConfig.value = buildDefaultPluginConfig(found.manifest);
+      newPollMinutes.value = found.manifest.defaults?.pollIntervalMinutes ?? 15;
+      newPluginPastDays.value = found.manifest.defaults?.windowPastDays ?? 7;
+      newPluginFutureDays.value = found.manifest.defaults?.windowFutureDays ?? 30;
+      newPluginAllowInsecureTls.value = false;
+      if (!newName.value.trim()) {
+        newName.value =
+          props.locale === 'en-US' && found.manifest.nameEn
+            ? found.manifest.nameEn
+            : found.manifest.name;
+      }
+    }
+  } else {
+    newType.value = value as SourceType;
+    selectedPluginId.value = '';
+  }
+}
+
+function handleCreateSourceFromPlugin(plugin: PluginSummary) {
+  activeTab.value = 'sources';
+  showAddForm.value = true;
+  newName.value =
+    props.locale === 'en-US' && plugin.manifest.nameEn
+      ? plugin.manifest.nameEn
+      : plugin.manifest.name;
+  handleSourceTypeSelectChange(`plugin:${plugin.manifest.id}`);
+}
+
+function findPluginManifestForSource(src: SourceView): PluginManifest | null {
+  if (src.source_type !== 'plugin') return null;
+  const pid = typeof src.config_json?.plugin_id === 'string' ? src.config_json.plugin_id : '';
+  return pluginData.value.plugins.find((p) => p.manifest.id === pid)?.manifest ?? null;
+}
+
+function isPluginMissing(src: SourceView): boolean {
+  if (src.source_type !== 'plugin') return false;
+  if (typeof src.last_sync_error === 'string' && src.last_sync_error.startsWith('PLUGIN_MISSING:')) {
+    return true;
+  }
+  return findPluginManifestForSource(src) === null;
+}
+
+function toggleConfigurePluginSource(src: SourceView) {
+  if (configuringSourceId.value === src.id) {
+    configuringSourceId.value = null;
+    return;
+  }
+  logsSourceId.value = null;
+  configuringSourceId.value = src.id;
+  const rawCfg = (src.config_json?.plugin_config ?? {}) as Record<string, unknown>;
+  editPluginConfig.value = { ...rawCfg };
+  editPluginPastDays.value = Number(src.config_json?.window_past_days ?? 7);
+  editPluginFutureDays.value = Number(src.config_json?.window_future_days ?? 30);
+  editPluginAllowInsecureTls.value = Boolean(src.config_json?.allow_insecure_tls ?? false);
+}
+
+async function savePluginSourceConfig(src: SourceView) {
+  savingPluginConfig.value = true;
+  try {
+    await updateSource({
+      id: src.id,
+      config_json: {
+        ...src.config_json,
+        plugin_config: editPluginConfig.value,
+        window_past_days: editPluginPastDays.value,
+        window_future_days: editPluginFutureDays.value,
+        allow_insecure_tls: editPluginAllowInsecureTls.value,
+      },
+    });
+    configuringSourceId.value = null;
+    await loadAll();
+    showToast(t('settings.pluginConfigSaved'));
+  } finally {
+    savingPluginConfig.value = false;
+  }
+}
+
+async function togglePluginLogs(src: SourceView) {
+  if (logsSourceId.value === src.id) {
+    logsSourceId.value = null;
+    return;
+  }
+  configuringSourceId.value = null;
+  logsSourceId.value = src.id;
+  loadingLogs.value = true;
+  try {
+    activeSourceLogs.value = await getPluginSourceLogs(src.id);
+  } catch {
+    activeSourceLogs.value = [];
+  } finally {
+    loadingLogs.value = false;
+  }
+}
 
 const NAV_ITEMS = computed<
   Array<{
@@ -171,6 +329,12 @@ const NAV_ITEMS = computed<
     subtitle: t('settings.tab.sourcesSub'),
   },
   {
+    id: 'plugins',
+    label: t('settings.tabPlugins'),
+    title: t('settings.tabPluginsTitle'),
+    subtitle: t('settings.tabPluginsSub'),
+  },
+  {
     id: 'push',
     label: t('settings.tab.push'),
     title: t('settings.tab.pushTitle'),
@@ -203,12 +367,18 @@ function showToast(msg: string) {
 }
 
 async function loadAll() {
-  const [srcList, cfg] = await Promise.all([listSources(), getSettings()]);
+  const [srcList, cfg, plugs] = await Promise.all([
+    listSources(),
+    getSettings(),
+    listPlugins(),
+  ]);
   sources.value = srcList;
   settings.value = cfg;
+  pluginData.value = plugs;
 }
 
 let unlistenSettingsChanged: (() => void) | null = null;
+let unlistenPluginsChanged: (() => void) | null = null;
 
 onMounted(async () => {
   platformCaps.value = await getPlatformCapabilities();
@@ -217,10 +387,16 @@ onMounted(async () => {
       void loadAll();
     }
   });
+  unlistenPluginsChanged = await onPluginsChanged(() => {
+    if (props.open) {
+      void loadAll();
+    }
+  });
 });
 
 onUnmounted(() => {
   unlistenSettingsChanged?.();
+  unlistenPluginsChanged?.();
 });
 
 watch(
@@ -435,11 +611,23 @@ async function handleAddSource() {
               default_urgent: false,
               show_in_todos: true,
             }
-          : {
-              default_important: false,
-              default_urgent: false,
-              show_in_todos: true,
-            };
+          : newType.value === 'plugin'
+            ? {
+                plugin_id: selectedPluginId.value,
+                plugin_config: newPluginConfig.value,
+                poll_interval_minutes: newPollMinutes.value,
+                window_past_days: newPluginPastDays.value,
+                window_future_days: newPluginFutureDays.value,
+                allow_insecure_tls: newPluginAllowInsecureTls.value,
+                default_important: false,
+                default_urgent: false,
+                show_in_todos: selectedPluginManifest.value?.defaults?.showInTodos ?? true,
+              }
+            : {
+                default_important: false,
+                default_urgent: false,
+                show_in_todos: true,
+              };
 
   await createSource({
     name: newName.value.trim(),
@@ -451,6 +639,10 @@ async function handleAddSource() {
   newName.value = '';
   newUrl.value = '';
   newAutoSync.value = true;
+  newSourceSelectValue.value = 'ics';
+  newType.value = 'ics';
+  selectedPluginId.value = '';
+  newPluginConfig.value = {};
   showAddForm.value = false;
   await loadAll();
   emit('synced');
@@ -599,6 +791,13 @@ function sourceTypeLabel(src: SourceView): string {
       return t('settings.badgeOutlookLocal');
     case 'local_push':
       return t('settings.badgeLocalPush');
+    case 'plugin': {
+      const m = findPluginManifestForSource(src);
+      if (m) {
+        return props.locale === 'en-US' && m.nameEn ? m.nameEn : m.name;
+      }
+      return t('settings.badgePlugin');
+    }
   }
 }
 
@@ -734,6 +933,11 @@ async function handleCheckUpdates() {
             />
             <Globe
               v-else-if="item.id === 'sources'"
+              class="h-3.5 w-3.5 shrink-0"
+              :class="activeTab === item.id ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'"
+            />
+            <Puzzle
+              v-else-if="item.id === 'plugins'"
               class="h-3.5 w-3.5 shrink-0"
               :class="activeTab === item.id ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'"
             />
@@ -1407,20 +1611,43 @@ async function handleCheckUpdates() {
                   class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 />
                 <select
-                  v-model="newType"
+                  :value="newSourceSelectValue"
                   class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  @change="handleSourceTypeSelectChange(($event.target as HTMLSelectElement).value)"
                 >
                   <option value="ics">{{ t('settings.typeIcs') }}</option>
                   <option value="http_pull">{{ t('settings.typeHttpPull') }}</option>
                   <option v-if="platformCaps.os === 'windows'" value="outlook_local">
                     {{ t('settings.typeOutlookLocal') }}
                   </option>
+                  <optgroup v-if="pluginData.plugins.length > 0" :label="t('settings.pluginOptionGroup')">
+                    <option
+                      v-for="p in pluginData.plugins"
+                      :key="p.manifest.id"
+                      :value="`plugin:${p.manifest.id}`"
+                    >
+                      {{ locale === 'en-US' && p.manifest.nameEn ? p.manifest.nameEn : p.manifest.name }}
+                    </option>
+                  </optgroup>
                 </select>
               </div>
 
               <div class="space-y-2">
+                <PluginConfigForm
+                  v-if="newType === 'plugin' && selectedPluginManifest"
+                  :manifest="selectedPluginManifest"
+                  :locale="locale"
+                  :model-value="newPluginConfig"
+                  :window-past-days="newPluginPastDays"
+                  :window-future-days="newPluginFutureDays"
+                  :allow-insecure-tls="newPluginAllowInsecureTls"
+                  @update:model-value="newPluginConfig = $event"
+                  @update:window-past-days="newPluginPastDays = $event"
+                  @update:window-future-days="newPluginFutureDays = $event"
+                  @update:allow-insecure-tls="newPluginAllowInsecureTls = $event"
+                />
                 <input
-                  v-if="newType !== 'outlook_local'"
+                  v-else-if="newType !== 'outlook_local'"
                   v-model="newUrl"
                   type="url"
                   required
@@ -1499,56 +1726,106 @@ async function handleCheckUpdates() {
                 :key="src.id"
                 class="group rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
               >
+                <!-- Row 1: Title + Type Badge + Compact Icon Actions -->
                 <div class="flex items-center justify-between gap-2">
+                  <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                    <input
+                      v-if="editingSourceId === src.id"
+                      ref="renameInputRef"
+                      v-model="editingSourceName"
+                      type="text"
+                      class="min-w-0 flex-1 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-strong)] outline-none"
+                      @keydown.enter.prevent="commitRenameSource(src)"
+                      @keydown.escape.prevent="cancelRenameSource"
+                      @blur="commitRenameSource(src)"
+                    />
+                    <template v-else>
+                      <button
+                        type="button"
+                        class="min-w-0 truncate text-left font-semibold text-[var(--ink-strong)] transition hover:text-[var(--accent-ink)]"
+                        :title="src.name"
+                        @click="startRenameSource(src)"
+                      >
+                        {{ src.name }}
+                      </button>
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-md p-0.5 text-[var(--ink-faint)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
+                        :title="t('settings.renameSource')"
+                        @click="startRenameSource(src)"
+                      >
+                        <Pencil class="h-3 w-3" />
+                      </button>
+                    </template>
+                    <span
+                      class="max-w-[130px] shrink-0 truncate rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]"
+                      :title="sourceTypeLabel(src)"
+                    >
+                      {{ sourceTypeLabel(src) }}
+                    </span>
+                  </div>
+
+                  <div class="flex shrink-0 items-center gap-0.5">
+                    <button
+                      v-if="src.source_type === 'plugin' && !isPluginMissing(src)"
+                      type="button"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+                      :title="t('settings.pluginEditConfig')"
+                      @click="toggleConfigurePluginSource(src)"
+                    >
+                      <Settings2 class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      v-if="src.source_type === 'plugin'"
+                      type="button"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+                      :title="t('settings.pluginViewLogs')"
+                      @click="togglePluginLogs(src)"
+                    >
+                      <FileText class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      v-if="src.source_type !== 'local_push' && !isLocalImportSource(src)"
+                      type="button"
+                      :disabled="syncingId === src.id || isPluginMissing(src)"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
+                      :title="t('settings.syncNow')"
+                      @click="handleSyncNow(src.id)"
+                    >
+                      <RefreshCw class="h-3.5 w-3.5" :class="syncingId === src.id ? 'animate-spin' : ''" />
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg p-1.5 text-[var(--ink-faint)] transition hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
+                      :title="t('settings.deleteSource')"
+                      @click="handleDeleteSource(src.id)"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Row 2: Sync Status / ID + Adaptive Toggles -->
+                <div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
                   <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5">
-                      <input
-                        v-if="editingSourceId === src.id"
-                        ref="renameInputRef"
-                        v-model="editingSourceName"
-                        type="text"
-                        class="w-44 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-strong)] outline-none"
-                        @keydown.enter.prevent="commitRenameSource(src)"
-                        @keydown.escape.prevent="cancelRenameSource"
-                        @blur="commitRenameSource(src)"
-                      />
-                      <template v-else>
-                        <button
-                          type="button"
-                          class="max-w-[180px] truncate text-left font-semibold text-[var(--ink-strong)] transition hover:text-[var(--accent-ink)]"
-                          :title="t('settings.renameSource')"
-                          @click="startRenameSource(src)"
-                        >
-                          {{ src.name }}
-                        </button>
-                        <button
-                          type="button"
-                          class="rounded-md p-0.5 text-[var(--ink-faint)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
-                          :title="t('settings.renameSource')"
-                          @click="startRenameSource(src)"
-                        >
-                          <Pencil class="h-3 w-3" />
-                        </button>
-                      </template>
-                      <span class="shrink-0 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
-                        {{ sourceTypeLabel(src) }}
-                      </span>
-                    </div>
                     <div
                       v-if="src.source_type === 'local_push'"
-                      class="mt-0.5 font-mono text-[10px] text-[var(--ink-muted)]"
+                      class="truncate font-mono text-[10px] text-[var(--ink-muted)]"
                     >
                       ID: {{ src.id }}
                     </div>
-                    <p v-if="src.last_sync_error" class="mt-1 text-[11px] text-[#C5503B]">
+                    <p v-if="isPluginMissing(src)" class="text-[11px] font-medium text-[#C5503B]">
+                      {{ t('settings.pluginMissing') }}
+                    </p>
+                    <p v-else-if="src.last_sync_error" class="break-words text-[11px] text-[#C5503B]">
                       {{ t('settings.syncError', { msg: src.last_sync_error }) }}
                     </p>
-                    <p v-else-if="src.last_sync_at" class="tabular-nums mt-1 text-[11px] text-[var(--ink-muted)]">
+                    <p v-else-if="src.last_sync_at" class="tabular-nums text-[11px] text-[var(--ink-muted)]">
                       {{ t('settings.lastSync', { time: new Date(src.last_sync_at * 1000).toLocaleString(locale) }) }}
                     </p>
                   </div>
 
-                  <div class="flex shrink-0 items-center gap-2.5">
+                  <div class="flex shrink-0 items-center gap-3">
                     <label
                       class="flex cursor-pointer items-center gap-1.5 text-[10px] text-[var(--ink-secondary)] select-none"
                       :title="t('settings.showInTodosTitle')"
@@ -1578,24 +1855,77 @@ async function handleCheckUpdates() {
                         @update:model-value="handleToggleEnabled(src)"
                       />
                     </label>
+                  </div>
+                </div>
+
+                <!-- Inline Plugin Config Editor -->
+                <div
+                  v-if="configuringSourceId === src.id && findPluginManifestForSource(src)"
+                  class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
+                >
+                  <PluginConfigForm
+                    :manifest="findPluginManifestForSource(src)!"
+                    :locale="locale"
+                    :source-id="src.id"
+                    :model-value="editPluginConfig"
+                    :window-past-days="editPluginPastDays"
+                    :window-future-days="editPluginFutureDays"
+                    :allow-insecure-tls="editPluginAllowInsecureTls"
+                    @update:model-value="editPluginConfig = $event"
+                    @update:window-past-days="editPluginPastDays = $event"
+                    @update:window-future-days="editPluginFutureDays = $event"
+                    @update:allow-insecure-tls="editPluginAllowInsecureTls = $event"
+                  />
+                  <div class="flex justify-end gap-2">
                     <button
-                      v-if="src.source_type !== 'local_push' && !isLocalImportSource(src)"
                       type="button"
-                      :disabled="syncingId === src.id"
-                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
-                      :title="t('settings.syncNow')"
-                      @click="handleSyncNow(src.id)"
+                      class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--recessed)]"
+                      @click="configuringSourceId = null"
                     >
-                      <RefreshCw class="h-3.5 w-3.5" :class="syncingId === src.id ? 'animate-spin' : ''" />
+                      {{ t('editor.cancel') }}
                     </button>
                     <button
                       type="button"
-                      class="rounded-lg p-1.5 text-[var(--ink-faint)] transition hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
-                      :title="t('settings.deleteSource')"
-                      @click="handleDeleteSource(src.id)"
+                      :disabled="savingPluginConfig"
+                      class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      @click="savePluginSourceConfig(src)"
                     >
-                      <Trash2 class="h-3.5 w-3.5" />
+                      {{ t('settings.pluginSaveConfig') }}
                     </button>
+                  </div>
+                </div>
+
+                <!-- Inline Plugin Sync Logs Viewer -->
+                <div
+                  v-if="logsSourceId === src.id"
+                  class="mt-2.5 border-t border-[var(--border)] pt-2.5"
+                >
+                  <div class="mb-1 text-[10px] font-medium text-[var(--ink-muted)]">
+                    {{ t('settings.pluginLogsHeading', { count: activeSourceLogs.length }) }}
+                  </div>
+                  <div
+                    v-if="loadingLogs"
+                    class="py-2 text-center text-[11px] text-[var(--ink-muted)]"
+                  >
+                    ...
+                  </div>
+                  <div
+                    v-else-if="activeSourceLogs.length === 0"
+                    class="py-2 text-center text-[11px] text-[var(--ink-muted)]"
+                  >
+                    {{ t('settings.pluginNoLogs') }}
+                  </div>
+                  <div
+                    v-else
+                    class="max-h-32 space-y-0.5 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-[10px] text-[var(--ink-secondary)]"
+                  >
+                    <div v-for="(entry, idx) in activeSourceLogs" :key="idx" class="break-all">
+                      <span class="opacity-60">
+                        {{ new Date(entry.timestamp * 1000).toLocaleTimeString(locale) }}
+                      </span>
+                      <span class="mx-1 uppercase opacity-75">[{{ entry.level }}]</span>
+                      <span>{{ entry.message }}</span>
+                    </div>
                   </div>
                 </div>
               </li>
@@ -1609,7 +1939,17 @@ async function handleCheckUpdates() {
             </ul>
           </div>
 
-          <!-- Tab 4: Local HTTP Push API & MCP -->
+          <!-- Tab 4: Source Plugins -->
+          <PluginsTab
+            v-else-if="activeTab === 'plugins'"
+            :locale="locale"
+            :plugin-data="pluginData"
+            @updated="pluginData = $event; loadAll()"
+            @create-source="handleCreateSourceFromPlugin"
+            @toast="(msg) => showToast(msg)"
+          />
+
+          <!-- Tab 5: Local HTTP Push API & MCP -->
           <div v-else-if="activeTab === 'push' && settings" class="space-y-3.5">
             <section class="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
               <div class="flex items-center justify-between px-3.5 py-2.5">

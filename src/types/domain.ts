@@ -9,7 +9,109 @@ export interface SystemFont {
   family: string;
   label: string;
 }
-export type SourceType = 'ics' | 'http_pull' | 'local_push' | 'outlook_local';
+export type SourceType = 'ics' | 'http_pull' | 'local_push' | 'outlook_local' | 'plugin';
+
+export type ConfigFieldType = 'string' | 'secret' | 'number' | 'boolean' | 'select' | 'textarea';
+
+export interface ConfigFieldOption {
+  value: string;
+  label: string;
+  labelEn?: string;
+}
+
+export interface ConfigFieldSchema {
+  key: string;
+  type: ConfigFieldType;
+  label: string;
+  labelEn?: string;
+  placeholder?: string;
+  placeholderEn?: string;
+  description?: string;
+  descriptionEn?: string;
+  required?: boolean;
+  default?: string | number | boolean | null;
+  options?: ConfigFieldOption[];
+}
+
+export interface PluginDefaults {
+  pollIntervalMinutes: number;
+  windowPastDays: number;
+  windowFutureDays: number;
+  showInTodos: boolean;
+}
+
+export interface PluginPermissions {
+  network: string[];
+}
+
+export interface PluginManifest {
+  apiVersion: number;
+  id: string;
+  name: string;
+  nameEn: string;
+  version: string;
+  description: string;
+  descriptionEn: string;
+  author: string;
+  entry: string;
+  permissions: PluginPermissions;
+  defaults: PluginDefaults;
+  configSchema: ConfigFieldSchema[];
+}
+
+export interface PluginSummary {
+  manifest: PluginManifest;
+  sourceCount: number;
+  wildcardNetwork: boolean;
+}
+
+export interface PluginLoadError {
+  dirName: string;
+  error: string;
+}
+
+export interface PluginListResponse {
+  plugins: PluginSummary[];
+  errors: PluginLoadError[];
+  pluginsDir: string;
+}
+
+export interface PluginInspectResult {
+  manifest: PluginManifest;
+  isUpgrade: boolean;
+  existingVersion: string | null;
+  wildcardNetwork: boolean;
+}
+
+export interface PluginLogEntry {
+  timestamp: number;
+  level: string;
+  message: string;
+  data?: unknown;
+}
+
+export interface PluginPreviewItem {
+  external_id: string;
+  title: string;
+  notes: string;
+  link: string;
+  kind: TodoKind;
+  schedule: Schedule;
+  important: boolean | null;
+  urgent: boolean | null;
+}
+
+export interface PluginTestRunOutput {
+  ok: boolean;
+  message: string;
+  usedDryRunSync: boolean;
+  mode: string | null;
+  totalItems: number;
+  previewItems: PluginPreviewItem[];
+  logs: PluginLogEntry[];
+}
+
+export const SECRET_MASK_SENTINEL = '__SECRET_SET__';
 
 export interface PlatformCapabilities {
   os: string;
