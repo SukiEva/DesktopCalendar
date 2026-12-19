@@ -10,29 +10,94 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetClassNameW, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
-    EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, STYLESTRUCT,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
-    WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_STYLECHANGING,
-    WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW,
+    IsIconic, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOT,
+    GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, SC_MINIMIZE, STYLESTRUCT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+    SW_SHOWNORMAL, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_STYLECHANGING,
+    WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::domain::WindowMode;
 
 const SUBCLASS_ID: usize = 0xDC_2026;
+const REASSERT_TIMER_ID: usize = 0xDC_2027;
+const REASSERT_DELAY_MS: u32 = 80;
 static DESKTOP_MODE_ACTIVE: AtomicBool = AtomicBool::new(true);
 static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
-/// Returns true if `hwnd` is the Explorer desktop host elevated during Win+D:
-/// - Win10 / Win11 <=23H2: top-level `WorkerW` containing `SHELLDLL_DefView`
-/// - Win11 24H2+: `Progman` itself (which directly owns `SHELLDLL_DefView`)
+/// Locates the current Explorer desktop host window that owns `SHELLDLL_DefView`:
+/// - Win11 24H2+ (or Win10 before first Win+D): `Progman`
+/// - Win10 / Win11 <=23H2 after Win+D: top-level `WorkerW` containing `SHELLDLL_DefView`
+unsafe fn find_desktop_host_window() -> Option<HWND> {
+    let progman_cls: Vec<u16> = "Progman\0".encode_utf16().collect();
+    let def_view_cls: Vec<u16> = "SHELLDLL_DefView\0".encode_utf16().collect();
+    let workerw_cls: Vec<u16> = "WorkerW\0".encode_utf16().collect();
+
+    let progman = FindWindowW(PCWSTR(progman_cls.as_ptr()), PCWSTR::null()).unwrap_or_default();
+    if !progman.0.is_null() {
+        let def_view = FindWindowExW(
+            progman,
+            HWND::default(),
+            PCWSTR(def_view_cls.as_ptr()),
+            PCWSTR::null(),
+        )
+        .unwrap_or_default();
+        if !def_view.0.is_null() {
+            return Some(progman);
+        }
+    }
+
+    let mut worker = HWND::default();
+    loop {
+        worker = FindWindowExW(
+            HWND::default(),
+            worker,
+            PCWSTR(workerw_cls.as_ptr()),
+            PCWSTR::null(),
+        )
+        .unwrap_or_default();
+        if worker.0.is_null() {
+            break;
+        }
+        let def_view = FindWindowExW(
+            worker,
+            HWND::default(),
+            PCWSTR(def_view_cls.as_ptr()),
+            PCWSTR::null(),
+        )
+        .unwrap_or_default();
+        if !def_view.0.is_null() {
+            return Some(worker);
+        }
+    }
+
+    if !progman.0.is_null() {
+        Some(progman)
+    } else {
+        None
+    }
+}
+
+/// Returns true if `hwnd` (or its top-level root ancestor, e.g. `SysListView32` -> `WorkerW`/`Progman`)
+/// is the Explorer desktop host window.
 unsafe fn is_desktop_host_window(hwnd: HWND) -> bool {
     if hwnd.0.is_null() {
         return false;
     }
+    let root = GetAncestor(hwnd, GA_ROOT);
+    let candidate = if root.0.is_null() { hwnd } else { root };
+
+    if let Some(host) = find_desktop_host_window() {
+        if candidate == host {
+            return true;
+        }
+    }
+
     let mut buf = [0u16; 64];
-    let len = GetClassNameW(hwnd, &mut buf);
+    let len = GetClassNameW(candidate, &mut buf);
     if len <= 0 {
         return false;
     }
@@ -42,7 +107,7 @@ unsafe fn is_desktop_host_window(hwnd: HWND) -> bool {
     }
     let def_view_class: Vec<u16> = "SHELLDLL_DefView\0".encode_utf16().collect();
     let has_def_view = !FindWindowExW(
-        hwnd,
+        candidate,
         HWND::default(),
         PCWSTR(def_view_class.as_ptr()),
         PCWSTR::null(),
@@ -53,8 +118,43 @@ unsafe fn is_desktop_host_window(hwnd: HWND) -> bool {
     has_def_view || class_name == "Progman"
 }
 
-/// Rainmeter-style foreground hook: keeps the widget visible above the desktop host on Win+D,
-/// and sinks it back to HWND_BOTTOM as soon as a normal application takes foreground.
+/// Places `target` directly above the Explorer desktop host window:
+/// - In normal desktop state: directly below all normal windows and directly above the desktop.
+/// - During Win+D (Show Desktop): Explorer raises the desktop host to the top of normal windows,
+///   so inserting directly above it keeps the widget visible on the desktop.
+unsafe fn place_above_desktop_host(target: HWND) {
+    if IsIconic(target).as_bool() {
+        let _ = ShowWindow(target, SW_RESTORE);
+    }
+
+    let insert_after = match find_desktop_host_window() {
+        Some(desktop_host) => {
+            let prev = GetWindow(desktop_host, GW_HWNDPREV).unwrap_or_default();
+            if prev == target {
+                return;
+            }
+            if prev.0.is_null() {
+                HWND_TOP
+            } else {
+                prev
+            }
+        }
+        None => HWND_BOTTOM,
+    };
+
+    let _ = SetWindowPos(
+        target,
+        insert_after,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+    );
+}
+
+/// Rainmeter-style foreground & minimize hook: keeps the widget directly above the desktop host
+/// during Win+D (Show Desktop) and beneath normal applications when switching back.
 unsafe extern "system" fn foreground_event_proc(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -64,7 +164,7 @@ unsafe extern "system" fn foreground_event_proc(
     _event_thread: u32,
     _event_time: u32,
 ) {
-    if event != EVENT_SYSTEM_FOREGROUND || !DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) {
+    if !DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     let target_raw = MAIN_HWND.load(Ordering::Relaxed);
@@ -76,28 +176,18 @@ unsafe extern "system" fn foreground_event_proc(
         return;
     }
 
-    if is_desktop_host_window(hwnd) {
-        // Explorer raised desktop host (Win+D) -> place widget directly above it without stealing focus
-        let _ = SetWindowPos(
-            target,
-            HWND_TOP,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-        );
-    } else {
-        // Normal app focused -> ensure widget stays at the bottom desktop layer
-        let _ = SetWindowPos(
-            target,
-            HWND_BOTTOM,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-        );
+    match event {
+        EVENT_SYSTEM_FOREGROUND => {
+            place_above_desktop_host(target);
+            // Explorer may finish raising WorkerW/Progman slightly after EVENT_SYSTEM_FOREGROUND
+            if is_desktop_host_window(hwnd) {
+                let _ = SetTimer(target, REASSERT_TIMER_ID, REASSERT_DELAY_MS, None);
+            }
+        }
+        EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
+            let _ = SetTimer(target, REASSERT_TIMER_ID, REASSERT_DELAY_MS, None);
+        }
+        _ => {}
     }
 }
 
@@ -110,6 +200,20 @@ unsafe extern "system" fn desktop_subclass_proc(
     _ref_data: usize,
 ) -> LRESULT {
     match msg {
+        WM_SYSCOMMAND
+            if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed)
+                && (wparam.0 & 0xFFF0) == SC_MINIMIZE as usize =>
+        {
+            // Prevent Win+D / Win+M from minimizing the pinned desktop widget
+            return LRESULT(0);
+        }
+        WM_TIMER if wparam.0 == REASSERT_TIMER_ID => {
+            let _ = KillTimer(hwnd, REASSERT_TIMER_ID);
+            if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) {
+                place_above_desktop_host(hwnd);
+            }
+            return LRESULT(0);
+        }
         WM_WINDOWPOSCHANGING if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) => {
             if lparam.0 != 0 {
                 let pos = &mut *(lparam.0 as *mut WINDOWPOS);
@@ -145,6 +249,15 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
                 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
+            let _ = SetWinEventHook(
+                EVENT_SYSTEM_MINIMIZESTART,
+                EVENT_SYSTEM_MINIMIZEEND,
+                None,
+                Some(foreground_event_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
             let exclude = BOOL::from(true);
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -160,18 +273,11 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
         match mode {
             WindowMode::Desktop => {
                 DESKTOP_MODE_ACTIVE.store(true, Ordering::SeqCst);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_BOTTOM,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-                );
+                place_above_desktop_host(hwnd);
             }
             WindowMode::Floating => {
                 DESKTOP_MODE_ACTIVE.store(false, Ordering::SeqCst);
+                let _ = KillTimer(hwnd, REASSERT_TIMER_ID);
                 let _ = SetWindowPos(
                     hwnd,
                     HWND_TOPMOST,
