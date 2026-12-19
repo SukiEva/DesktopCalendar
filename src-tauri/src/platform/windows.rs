@@ -4,6 +4,9 @@ use tauri::WebviewWindow;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, S_FALSE, S_OK, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
@@ -13,10 +16,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW,
     IsIconic, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOT,
-    GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, SC_MINIMIZE, STYLESTRUCT,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-    SW_SHOWNORMAL, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_STYLECHANGING,
-    WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, MINMAXINFO, SC_MINIMIZE,
+    STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
+    SW_RESTORE, SW_SHOWNORMAL, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_GETMINMAXINFO, WM_STYLECHANGING, WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGING,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::domain::WindowMode;
@@ -191,6 +195,41 @@ unsafe extern "system" fn foreground_event_proc(
     }
 }
 
+unsafe fn find_taskbar_window() -> Option<HWND> {
+    let taskbar_cls: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+    let taskbar = FindWindowW(PCWSTR(taskbar_cls.as_ptr()), PCWSTR::null()).unwrap_or_default();
+    if taskbar.0.is_null() {
+        None
+    } else {
+        Some(taskbar)
+    }
+}
+
+/// Promotes `hwnd` into the topmost Z-band while keeping it directly below `Shell_TrayWnd`
+/// so the Windows Taskbar and system tray icons remain clickable even when floating.
+unsafe fn place_floating_below_taskbar(hwnd: HWND) {
+    let _ = SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING,
+    );
+    if let Some(taskbar) = find_taskbar_window() {
+        let _ = SetWindowPos(
+            hwnd,
+            taskbar,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+        );
+    }
+}
+
 unsafe extern "system" fn desktop_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -200,6 +239,25 @@ unsafe extern "system" fn desktop_subclass_proc(
     _ref_data: usize,
 ) -> LRESULT {
     match msg {
+        WM_GETMINMAXINFO => {
+            // For borderless windows (decorations: false), restrict maximized bounds to the
+            // monitor's work area so maximizing / Aero Snap never covers the Windows Taskbar.
+            if lparam.0 != 0 {
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                    let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
+                    mmi.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                    mmi.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                    mmi.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                    mmi.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+                    return LRESULT(0);
+                }
+            }
+        }
         WM_SYSCOMMAND
             if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed)
                 && (wparam.0 & 0xFFF0) == SC_MINIMIZE as usize =>
@@ -214,11 +272,20 @@ unsafe extern "system" fn desktop_subclass_proc(
             }
             return LRESULT(0);
         }
-        WM_WINDOWPOSCHANGING if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) => {
+        WM_WINDOWPOSCHANGING => {
             if lparam.0 != 0 {
                 let pos = &mut *(lparam.0 as *mut WINDOWPOS);
-                // Keep window at desktop z-order even when clicked to type / use Chinese IME
-                pos.flags |= SWP_NOZORDER;
+                if DESKTOP_MODE_ACTIVE.load(Ordering::Relaxed) {
+                    // Keep window at desktop z-order even when clicked to type / use Chinese IME
+                    pos.flags |= SWP_NOZORDER;
+                } else if (pos.flags & SWP_NOZORDER).0 == 0
+                    && (pos.hwndInsertAfter == HWND_TOP || pos.hwndInsertAfter == HWND_TOPMOST)
+                {
+                    // In Floating mode, stay above normal apps but never above the Taskbar
+                    if let Some(taskbar) = find_taskbar_window() {
+                        pos.hwndInsertAfter = taskbar;
+                    }
+                }
             }
         }
         WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
@@ -278,15 +345,7 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
             WindowMode::Floating => {
                 DESKTOP_MODE_ACTIVE.store(false, Ordering::SeqCst);
                 let _ = KillTimer(hwnd, REASSERT_TIMER_ID);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING,
-                );
+                place_floating_below_taskbar(hwnd);
             }
         }
     }
