@@ -33,6 +33,7 @@ fontdb = "0.24"
 rquickjs = { version = "0.9", features = ["futures", "loader"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 url = "2"
+regex = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

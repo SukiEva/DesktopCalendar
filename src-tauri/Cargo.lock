@@ -851,6 +851,7 @@ dependencies = [
  "fontdb",
  "objc2",
  "objc2-app-kit",
+ "regex",
  "reqwest 0.12.28",
  "rquickjs",
  "rusqlite",

@@ -529,12 +529,26 @@ pub fn list_sources(
         .collect())
 }
 
+fn validate_source_config(
+    source_type: crate::domain::SourceType,
+    config_json: &serde_json::Value,
+) -> Result<(), ApiError> {
+    if source_type == crate::domain::SourceType::OutlookLocal {
+        if let Some(pattern) = config_json.get("body_link_regex").and_then(|v| v.as_str()) {
+            crate::sync::outlook_local::compile_body_link_regex(pattern)
+                .map_err(|msg| ApiError::from(crate::domain::DomainError::Validation(msg)))?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn create_source(
     db: State<'_, Arc<Database>>,
     registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
     input: CreateSourceInput,
 ) -> Result<SourceView, ApiError> {
+    validate_source_config(input.source_type, &input.config_json)?;
     let created = db.create_source(input).map_err(ApiError::from)?;
     Ok(mask_plugin_source_view(created, &registry))
 }
@@ -547,6 +561,7 @@ pub fn update_source(
 ) -> Result<SourceView, ApiError> {
     if let Some(ref incoming_cfg) = input.config_json {
         if let Ok(existing) = db.get_source(&input.id) {
+            validate_source_config(existing.source_type, incoming_cfg)?;
             if existing.source_type == crate::domain::SourceType::Plugin {
                 let plugin_id = incoming_cfg
                     .get("plugin_id")

@@ -158,6 +158,7 @@ const newPluginConfig = ref<Record<string, unknown>>({});
 const newPluginPastDays = ref(7);
 const newPluginFutureDays = ref(30);
 const newPluginAllowInsecureTls = ref(false);
+const newOutlookBodyLinkRegex = ref('');
 
 const configuringSourceId = ref<string | null>(null);
 const editPluginConfig = ref<Record<string, unknown>>({});
@@ -165,6 +166,8 @@ const editPluginPastDays = ref(7);
 const editPluginFutureDays = ref(30);
 const editPluginAllowInsecureTls = ref(false);
 const savingPluginConfig = ref(false);
+const editOutlookBodyLinkRegex = ref('');
+const savingOutlookConfig = ref(false);
 
 const logsSourceId = ref<string | null>(null);
 const activeSourceLogs = ref<PluginLogEntry[]>([]);
@@ -276,6 +279,36 @@ async function savePluginSourceConfig(src: SourceView) {
     showToast(t('settings.pluginConfigSaved'));
   } finally {
     savingPluginConfig.value = false;
+  }
+}
+
+function toggleConfigureOutlookSource(src: SourceView) {
+  if (configuringSourceId.value === src.id) {
+    configuringSourceId.value = null;
+    return;
+  }
+  logsSourceId.value = null;
+  configuringSourceId.value = src.id;
+  editOutlookBodyLinkRegex.value = String(src.config_json?.body_link_regex ?? '');
+}
+
+async function saveOutlookSourceConfig(src: SourceView) {
+  savingOutlookConfig.value = true;
+  try {
+    await updateSource({
+      id: src.id,
+      config_json: {
+        ...(src.config_json ?? {}),
+        body_link_regex: editOutlookBodyLinkRegex.value.trim(),
+      },
+    });
+    configuringSourceId.value = null;
+    await loadAll();
+    showToast(t('settings.outlookConfigSaved'));
+  } catch (err) {
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+  } finally {
+    savingOutlookConfig.value = false;
   }
 }
 
@@ -597,6 +630,7 @@ async function handleAddSource() {
             window_past_days: 7,
             window_future_days: 30,
             exclude_declined: true,
+            body_link_regex: newOutlookBodyLinkRegex.value.trim(),
             default_important: false,
             default_urgent: false,
             show_in_todos: true,
@@ -629,15 +663,21 @@ async function handleAddSource() {
                 show_in_todos: true,
               };
 
-  await createSource({
-    name: newName.value.trim(),
-    source_type: newType.value,
-    enabled: newAutoSync.value,
-    config_json: config,
-  });
+  try {
+    await createSource({
+      name: newName.value.trim(),
+      source_type: newType.value,
+      enabled: newAutoSync.value,
+      config_json: config,
+    });
+  } catch (err) {
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+    return;
+  }
 
   newName.value = '';
   newUrl.value = '';
+  newOutlookBodyLinkRegex.value = '';
   newAutoSync.value = true;
   newSourceSelectValue.value = 'ics';
   newType.value = 'ics';
@@ -1658,20 +1698,33 @@ async function handleCheckUpdates() {
                   "
                   class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                 />
-                <div
-                  v-else
-                  class="rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed"
-                  :class="
-                    platformCaps.outlook_local_available
-                      ? 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]'
-                      : 'border-[#C5503B]/30 bg-[#C5503B]/10 text-[#C5503B]'
-                  "
-                >
-                  {{
-                    platformCaps.outlook_local_available
-                      ? t('settings.outlookLocalHint')
-                      : t('settings.outlookLocalUnavailable')
-                  }}
+                <div v-else class="space-y-2">
+                  <div
+                    class="rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed"
+                    :class="
+                      platformCaps.outlook_local_available
+                        ? 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]'
+                        : 'border-[#C5503B]/30 bg-[#C5503B]/10 text-[#C5503B]'
+                    "
+                  >
+                    {{
+                      platformCaps.outlook_local_available
+                        ? t('settings.outlookLocalHint')
+                        : t('settings.outlookLocalUnavailable')
+                    }}
+                  </div>
+                  <div class="space-y-1">
+                    <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
+                      <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                    </div>
+                    <input
+                      v-model="newOutlookBodyLinkRegex"
+                      type="text"
+                      :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
+                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                    />
+                  </div>
                 </div>
                 <div class="flex items-center justify-between gap-2">
                   <label
@@ -1776,6 +1829,15 @@ async function handleCheckUpdates() {
                       <Settings2 class="h-3.5 w-3.5" />
                     </button>
                     <button
+                      v-if="src.source_type === 'outlook_local'"
+                      type="button"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+                      :title="t('settings.pluginEditConfig')"
+                      @click="toggleConfigureOutlookSource(src)"
+                    >
+                      <Settings2 class="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       v-if="src.source_type === 'plugin'"
                       type="button"
                       class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
@@ -1855,6 +1917,42 @@ async function handleCheckUpdates() {
                         @update:model-value="handleToggleEnabled(src)"
                       />
                     </label>
+                  </div>
+                </div>
+
+                <!-- Inline Outlook Local Config Editor -->
+                <div
+                  v-if="configuringSourceId === src.id && src.source_type === 'outlook_local'"
+                  class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
+                >
+                  <div class="space-y-1">
+                    <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
+                      <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                    </div>
+                    <input
+                      v-model="editOutlookBodyLinkRegex"
+                      type="text"
+                      :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
+                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div class="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--recessed)]"
+                      @click="configuringSourceId = null"
+                    >
+                      {{ t('editor.cancel') }}
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="savingOutlookConfig"
+                      class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      @click="saveOutlookSourceConfig(src)"
+                    >
+                      {{ t('settings.pluginSaveConfig') }}
+                    </button>
                   </div>
                 </div>
 

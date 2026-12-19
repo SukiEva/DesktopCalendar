@@ -25,6 +25,18 @@ pub struct OutlookLocalConfig {
     pub default_important: bool,
     #[serde(default)]
     pub default_urgent: bool,
+    #[serde(default)]
+    pub body_link_regex: String,
+}
+
+pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, String> {
+    let trimmed = pattern.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    regex::Regex::new(trimmed)
+        .map(Some)
+        .map_err(|e| format!("Invalid body_link_regex: {e}"))
 }
 
 fn default_poll_minutes() -> u32 {
@@ -66,18 +78,27 @@ impl TodoSource for OutlookLocalSource {
     async fn fetch(&self, ctx: &SyncContext) -> Result<FetchOutcome, SourceError> {
         #[cfg(target_os = "windows")]
         {
+            let compiled_regex = compile_body_link_regex(&self.config.body_link_regex)
+                .map_err(SourceError::Parse)?;
+            let include_body = compiled_regex.is_some();
             let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
             let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
             let exclude_declined = self.config.exclude_declined;
             let raw_items = tokio::task::spawn_blocking(move || {
-                win_com::fetch_calendar_appointments(window_start, window_end)
+                win_com::fetch_calendar_appointments(window_start, window_end, include_body)
             })
             .await
             .map_err(|e| SourceError::Parse(format!("Outlook COM task failed: {e}")))??;
 
             let todos: Vec<ExternalTodo> = raw_items
                 .into_iter()
-                .filter_map(|raw| map_appointment_to_external_todo(&raw, exclude_declined))
+                .filter_map(|raw| {
+                    map_appointment_to_external_todo(
+                        &raw,
+                        exclude_declined,
+                        compiled_regex.as_ref(),
+                    )
+                })
                 .collect();
 
             Ok(FetchOutcome {
@@ -102,6 +123,7 @@ pub(crate) struct RawOutlookAppointment {
     pub global_id: String,
     pub subject: String,
     pub location: String,
+    pub body: String,
     pub start_ole: f64,
     pub end_ole: f64,
     pub all_day_event: bool,
@@ -149,9 +171,52 @@ pub(crate) fn extract_meeting_link(location: &str) -> String {
 }
 
 #[cfg(any(target_os = "windows", test))]
+pub(crate) fn extract_link_from_body(body: &str, re: &regex::Regex) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    for caps in re.captures_iter(body) {
+        let Some(m) = caps.get(1).or_else(|| caps.get(0)) else {
+            continue;
+        };
+        let candidate = m.as_str().trim().trim_matches(|c: char| {
+            matches!(
+                c,
+                '<' | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | ','
+                    | ';'
+                    | '"'
+                    | '\''
+                    | '.'
+                    | '。'
+                    | '，'
+                    | '；'
+                    | '）'
+                    | '（'
+                    | '】'
+                    | '【'
+                    | '》'
+                    | '《'
+            )
+        });
+        if (candidate.starts_with("https://") && candidate.len() > "https://".len())
+            || (candidate.starts_with("http://") && candidate.len() > "http://".len())
+        {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn map_appointment_to_external_todo(
     raw: &RawOutlookAppointment,
     exclude_declined: bool,
+    body_link_regex: Option<&regex::Regex>,
 ) -> Option<ExternalTodo> {
     let title = raw.subject.trim();
     if title.is_empty() {
@@ -170,7 +235,9 @@ pub(crate) fn map_appointment_to_external_todo(
     let start_naive = ole_date_to_naive(raw.start_ole)?;
     let end_naive = ole_date_to_naive(raw.end_ole).unwrap_or(start_naive);
 
-    let link = extract_meeting_link(&raw.location);
+    let link = body_link_regex
+        .and_then(|re| extract_link_from_body(&raw.body, re))
+        .unwrap_or_else(|| extract_meeting_link(&raw.location));
     let notes = raw.location.trim().to_string();
 
     let (kind, schedule, instance_suffix) = if raw.all_day_event {
@@ -441,6 +508,7 @@ mod win_com {
     pub fn fetch_calendar_appointments(
         window_start: i64,
         window_end: i64,
+        include_body: bool,
     ) -> Result<Vec<RawOutlookAppointment>, SourceError> {
         let _guard = ComGuard::init_sta()?;
 
@@ -506,6 +574,13 @@ mod win_com {
                             let location = get_prop(&item, "Location")
                                 .map(|v| variant_as_string(&v))
                                 .unwrap_or_default();
+                            let body = if include_body {
+                                get_prop(&item, "Body")
+                                    .map(|v| variant_as_string(&v))
+                                    .unwrap_or_default()
+                            } else {
+                                String::new()
+                            };
                             let entry_id = get_prop(&item, "EntryID")
                                 .map(|v| variant_as_string(&v))
                                 .unwrap_or_default();
@@ -530,6 +605,7 @@ mod win_com {
                                 global_id,
                                 subject,
                                 location,
+                                body,
                                 start_ole: s_ole,
                                 end_ole: e_ole,
                                 all_day_event,
@@ -578,6 +654,7 @@ mod tests {
             global_id: "G1".into(),
             subject: "Offsite Retreat".into(),
             location: "Hangzhou".into(),
+            body: String::new(),
             start_ole,
             end_ole,
             all_day_event: true,
@@ -585,7 +662,7 @@ mod tests {
             meeting_status: 0,
             response_status: 1,
         };
-        let todo = map_appointment_to_external_todo(&raw, true).unwrap();
+        let todo = map_appointment_to_external_todo(&raw, true, None).unwrap();
         assert_eq!(todo.external_id, "outlook:G1");
         assert_eq!(todo.kind, TodoKind::Task);
         assert_eq!(
@@ -607,6 +684,7 @@ mod tests {
             global_id: "G2".into(),
             subject: "Declined Sync".into(),
             location: "".into(),
+            body: String::new(),
             start_ole,
             end_ole,
             all_day_event: false,
@@ -614,13 +692,14 @@ mod tests {
             meeting_status: 3,
             response_status: 4,
         };
-        assert!(map_appointment_to_external_todo(&declined, true).is_none());
+        assert!(map_appointment_to_external_todo(&declined, true, None).is_none());
 
         let canceled = RawOutlookAppointment {
             entry_id: "E3".into(),
             global_id: "G3".into(),
             subject: "Canceled Sync".into(),
             location: "".into(),
+            body: String::new(),
             start_ole,
             end_ole,
             all_day_event: false,
@@ -628,13 +707,14 @@ mod tests {
             meeting_status: 5,
             response_status: 3,
         };
-        assert!(map_appointment_to_external_todo(&canceled, true).is_none());
+        assert!(map_appointment_to_external_todo(&canceled, true, None).is_none());
 
         let recurring_meeting = RawOutlookAppointment {
             entry_id: "E4".into(),
             global_id: "G4".into(),
             subject: "Weekly Architecture Sync".into(),
             location: "Teams (https://teams.microsoft.com/l/meetup-join/abc)".into(),
+            body: String::new(),
             start_ole,
             end_ole,
             all_day_event: false,
@@ -642,9 +722,87 @@ mod tests {
             meeting_status: 1,
             response_status: 3,
         };
-        let todo = map_appointment_to_external_todo(&recurring_meeting, true).unwrap();
+        let todo = map_appointment_to_external_todo(&recurring_meeting, true, None).unwrap();
         assert_eq!(todo.kind, TodoKind::Meeting);
         assert_eq!(todo.link, "https://teams.microsoft.com/l/meetup-join/abc");
         assert!(todo.external_id.starts_with("outlook:G4:"));
+    }
+
+    #[test]
+    fn extracts_link_from_body_via_regex_with_capture_group_and_fallback() {
+        let start_ole = naive_to_ole(2026, 12, 20, 10, 0);
+        let end_ole = naive_to_ole(2026, 12, 20, 11, 0);
+
+        // 1) Direct URL regex overrides location link
+        let direct_re = compile_body_link_regex(r"https://meeting\.tencent\.com/dm/\S+")
+            .unwrap()
+            .unwrap();
+        let raw_direct = RawOutlookAppointment {
+            entry_id: "E5".into(),
+            global_id: "G5".into(),
+            subject: "Product Review".into(),
+            location: "Room A (https://fallback.example.com/room)".into(),
+            body: "帮助文档: https://docs.example.com\n点击链接入会：<https://meeting.tencent.com/dm/AbCd1234>。"
+                .into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 1,
+            response_status: 3,
+        };
+        let todo = map_appointment_to_external_todo(&raw_direct, true, Some(&direct_re)).unwrap();
+        assert_eq!(todo.link, "https://meeting.tencent.com/dm/AbCd1234");
+        assert_eq!(todo.kind, TodoKind::Meeting);
+
+        // 2) Capture group 1 extraction
+        let group_re = compile_body_link_regex(r"加入会议[：:]\s*(https?://\S+)")
+            .unwrap()
+            .unwrap();
+        let raw_group = RawOutlookAppointment {
+            entry_id: "E6".into(),
+            global_id: "G6".into(),
+            subject: "Design Sync".into(),
+            location: "Online".into(),
+            body: "隐私说明: https://example.com/privacy\n加入会议：https://vc.feishu.cn/j/99887766."
+                .into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 0,
+            response_status: 1,
+        };
+        let todo = map_appointment_to_external_todo(&raw_group, true, Some(&group_re)).unwrap();
+        assert_eq!(todo.link, "https://vc.feishu.cn/j/99887766");
+        assert_eq!(todo.kind, TodoKind::Meeting);
+
+        // 3) Non-http match is ignored and falls back to location link
+        let non_http_re = compile_body_link_regex(r"会议号[：:]\s*(\d+)")
+            .unwrap()
+            .unwrap();
+        let raw_fallback = RawOutlookAppointment {
+            entry_id: "E7".into(),
+            global_id: "G7".into(),
+            subject: "Fallback Test".into(),
+            location: "https://teams.microsoft.com/l/meetup-join/fallback".into(),
+            body: "会议号：123456789".into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 1,
+            response_status: 3,
+        };
+        let todo =
+            map_appointment_to_external_todo(&raw_fallback, true, Some(&non_http_re)).unwrap();
+        assert_eq!(
+            todo.link,
+            "https://teams.microsoft.com/l/meetup-join/fallback"
+        );
+
+        // 4) Empty regex returns Ok(None); invalid regex returns Err
+        assert!(compile_body_link_regex("   ").unwrap().is_none());
+        assert!(compile_body_link_regex("[unclosed").is_err());
     }
 }
