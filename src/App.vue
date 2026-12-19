@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Calendar,
   LayoutGrid,
@@ -30,6 +31,7 @@ import {
   createTodo,
   deleteTodo,
   getSettings,
+  isTauriRuntime,
   listSources,
   listTodos,
   onOpenSettings,
@@ -83,6 +85,33 @@ const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week' | 'day'>('month');
 const windowMode = ref<WindowMode>('desktop');
+const isMaximizedOrFullscreen = ref(false);
+let unlistenResized: (() => void) | null = null;
+
+async function syncWindowFullscreenState() {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentWindow();
+    const [maximized, fullscreen] = await Promise.all([
+      win.isMaximized(),
+      win.isFullscreen(),
+    ]);
+    if (maximized || fullscreen) {
+      isMaximizedOrFullscreen.value = true;
+      return;
+    }
+    const [size, monitor] = await Promise.all([win.outerSize(), currentMonitor()]);
+    if (monitor) {
+      const work = monitor.workArea?.size ?? monitor.size;
+      isMaximizedOrFullscreen.value =
+        size.width >= work.width - 2 && size.height >= work.height - 2;
+    } else {
+      isMaximizedOrFullscreen.value = false;
+    }
+  } catch {
+    isMaximizedOrFullscreen.value = false;
+  }
+}
 const themeMode = ref<ThemeMode>('light');
 const lightTheme = ref('claude-light');
 const darkTheme = ref('claude-dark');
@@ -205,12 +234,20 @@ onMounted(async () => {
   unlistenOpenSettings = await onOpenSettings(() => {
     sourcesOpen.value = true;
   });
+
+  await syncWindowFullscreenState();
+  if (isTauriRuntime()) {
+    unlistenResized = await getCurrentWindow().onResized(() => {
+      syncWindowFullscreenState();
+    });
+  }
 });
 
 onUnmounted(() => {
   unlistenTodos?.();
   unlistenWindowMode?.();
   unlistenOpenSettings?.();
+  unlistenResized?.();
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
   window.removeEventListener('keydown', handleGlobalKeydown);
 });
@@ -389,10 +426,15 @@ function toggleRightCollapse() {
 <template>
   <div class="relative h-full w-full">
     <div
-      class="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] text-[var(--ink)] backdrop-blur-xl transition-colors"
+      class="flex h-full w-full flex-col overflow-hidden text-[var(--ink)] backdrop-blur-xl transition-colors"
+      :class="
+        isMaximizedOrFullscreen
+          ? 'rounded-none border-0'
+          : 'rounded-2xl border border-[var(--border-strong)]'
+      "
       :style="{
         backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
-        boxShadow: 'var(--shadow-window)',
+        boxShadow: isMaximizedOrFullscreen ? 'none' : 'var(--shadow-window)',
         textShadow: opacity < 0.72 ? 'var(--glass-text-shadow)' : 'none',
       }"
     >
