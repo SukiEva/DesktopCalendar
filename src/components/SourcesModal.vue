@@ -72,6 +72,7 @@ import {
   onSettingsChanged,
   openExternalUrl,
   regeneratePushToken,
+  sendTestNotification,
   triggerSourceSync,
   updateSettings,
   updateSource,
@@ -443,6 +444,21 @@ watch(
   },
   { immediate: true },
 );
+
+const testingNotification = ref(false);
+
+async function handleTestNotification() {
+  if (testingNotification.value) return;
+  testingNotification.value = true;
+  try {
+    await sendTestNotification();
+    showToast(t('toast.testNotificationSent'));
+  } catch (err) {
+    showToast(t('toast.testNotificationFailed', { err: String(err) }));
+  } finally {
+    testingNotification.value = false;
+  }
+}
 
 async function persistSettings(successMsg = t('toast.saved')) {
   if (!settings.value) return;
@@ -1643,6 +1659,23 @@ async function handleCheckUpdates() {
                     {{ opt.label }}
                   </option>
                 </select>
+              </div>
+
+              <div class="flex items-center justify-between gap-4 px-3.5 py-3.5">
+                <div>
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.testNotification') }}</div>
+                  <div class="text-[11px] text-[var(--ink-muted)]">
+                    {{ t('settings.testNotificationSub') }}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  :disabled="testingNotification"
+                  class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--ink-strong)] transition hover:bg-[var(--recessed)] disabled:opacity-50"
+                  @click="handleTestNotification"
+                >
+                  {{ t('settings.testNotificationBtn') }}
+                </button>
               </div>
             </section>
           </div>

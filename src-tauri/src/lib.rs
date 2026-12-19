@@ -51,6 +51,13 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let data_dir = resolve_data_dir(app);
+            platform::ensure_notification_aumid(
+                &app.config().identifier,
+                app.config()
+                    .product_name
+                    .as_deref()
+                    .unwrap_or("DesktopCalendar"),
+            );
             let db = Arc::new(
                 Database::open(&data_dir.join("data.db"))
                     .expect("failed to initialize sqlite database"),
@@ -245,23 +252,43 @@ pub fn run() {
                     interval.tick().await;
                     let db = reminder_handle.state::<Arc<Database>>();
                     if let Ok(due_list) = db.pop_due_reminders(Utc::now().timestamp()) {
+                        let is_en = db
+                            .get_settings()
+                            .map(|s| s.window.locale == "en-US")
+                            .unwrap_or(false);
                         for todo in due_list {
-                            let prefix = match todo.kind {
-                                TodoKind::Meeting => "会议提醒",
-                                TodoKind::Task => "待办提醒",
+                            let prefix = match (todo.kind, is_en) {
+                                (TodoKind::Meeting, true) => "Meeting Reminder",
+                                (TodoKind::Task, true) => "Task Reminder",
+                                (TodoKind::Meeting, false) => "会议提醒",
+                                (TodoKind::Task, false) => "待办提醒",
                             };
                             let lead = todo.remind_before_minutes.unwrap_or(0);
-                            let body = if lead == 0 {
-                                format!("{} 现在开始", todo.title)
-                            } else {
-                                format!("{} 将在 {} 分钟后开始", todo.title, lead)
+                            let body = match (lead, is_en) {
+                                (0, true) => format!("{} is starting now", todo.title),
+                                (m, true) => format!("{} starts in {} min", todo.title, m),
+                                (0, false) => format!("{} 现在开始", todo.title),
+                                (m, false) => format!("{} 将在 {} 分钟后开始", todo.title, m),
                             };
-                            let _ = reminder_handle
+                            if let Err(err) = reminder_handle
                                 .notification()
                                 .builder()
                                 .title(prefix)
-                                .body(body)
-                                .show();
+                                .body(&body)
+                                .show()
+                            {
+                                eprintln!("[reminder] failed to show OS notification: {err}");
+                            }
+                            let _ = reminder_handle.emit(
+                                "reminder:triggered",
+                                serde_json::json!({
+                                    "id": todo.id,
+                                    "title": prefix,
+                                    "body": body,
+                                    "link": todo.link,
+                                    "kind": todo.kind.as_str(),
+                                }),
+                            );
                         }
                     }
                 }
@@ -361,6 +388,7 @@ pub fn run() {
             commands::set_window_opacity,
             commands::save_window_layout,
             commands::open_external_url,
+            commands::send_test_notification,
             commands::list_sources,
             commands::create_source,
             commands::update_source,

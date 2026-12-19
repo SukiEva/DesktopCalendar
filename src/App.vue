@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import {
+  Bell,
   Calendar,
+  ExternalLink,
   LayoutGrid,
   ListTodo,
   Lock,
@@ -35,9 +37,12 @@ import {
   listSources,
   listTodos,
   onOpenSettings,
+  onReminderTriggered,
   onTodosChanged,
   onWindowModeChanged,
+  openExternalUrl,
   saveWindowLayout,
+  type ReminderNotificationPayload,
   setWindowLocked,
   setWindowMode,
   setWindowOpacity,
@@ -85,6 +90,22 @@ const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<'month' | 'week' | 'day'>('month');
 const windowMode = ref<WindowMode>('desktop');
+const activeReminders = ref<ReminderNotificationPayload[]>([]);
+let unlistenReminder: (() => void) | null = null;
+
+function pushInAppReminder(payload: ReminderNotificationPayload) {
+  activeReminders.value = [
+    ...activeReminders.value.filter((r) => r.id !== payload.id),
+    payload,
+  ].slice(-3);
+  window.setTimeout(() => {
+    activeReminders.value = activeReminders.value.filter((r) => r.id !== payload.id);
+  }, 15000);
+}
+
+function dismissReminder(id: string) {
+  activeReminders.value = activeReminders.value.filter((r) => r.id !== id);
+}
 const isMaximizedOrFullscreen = ref(false);
 let unlistenResized: (() => void) | null = null;
 
@@ -234,6 +255,9 @@ onMounted(async () => {
   unlistenOpenSettings = await onOpenSettings(() => {
     sourcesOpen.value = true;
   });
+  unlistenReminder = await onReminderTriggered((payload) => {
+    pushInAppReminder(payload);
+  });
 
   await syncWindowFullscreenState();
   if (isTauriRuntime()) {
@@ -247,6 +271,7 @@ onUnmounted(() => {
   unlistenTodos?.();
   unlistenWindowMode?.();
   unlistenOpenSettings?.();
+  unlistenReminder?.();
   unlistenResized?.();
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
   window.removeEventListener('keydown', handleGlobalKeydown);
@@ -772,5 +797,45 @@ function toggleRightCollapse() {
       @update:font-size="selectFontSize"
       @update:locale="selectLocale"
     />
+
+    <!-- In-App Reminder Banner Stack (fallback & complement to OS Toast) -->
+    <div
+      v-if="activeReminders.length > 0"
+      class="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+    >
+      <div
+        v-for="item in activeReminders"
+        :key="item.id"
+        class="pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-[var(--accent-border)] bg-[var(--surface)] p-3 text-xs text-[var(--ink)] shadow-lg"
+      >
+        <div
+          class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]"
+        >
+          <Bell class="h-3.5 w-3.5" />
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-[var(--ink-strong)]">{{ item.title }}</div>
+          <div class="mt-0.5 break-words text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+            {{ item.body }}
+          </div>
+          <button
+            v-if="item.link"
+            type="button"
+            class="mt-2 inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[var(--accent-hover)]"
+            @click="openExternalUrl(item.link)"
+          >
+            <ExternalLink class="h-3 w-3" />
+            <span>{{ t('reminder.openLink') }}</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          class="shrink-0 rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+          @click="dismissReminder(item.id)"
+        >
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
   </div>
 </template>

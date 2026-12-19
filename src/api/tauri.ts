@@ -603,6 +603,48 @@ export async function onSettingsChanged(cb: () => void): Promise<UnlistenFn> {
   return listen('settings:changed', () => cb());
 }
 
+export interface ReminderNotificationPayload {
+  id: string;
+  title: string;
+  body: string;
+  link: string;
+  kind: 'task' | 'meeting';
+}
+
+export async function sendTestNotification(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('send_test_notification');
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent<ReminderNotificationPayload>('preview:reminder', {
+      detail: {
+        id: `test-${Date.now()}`,
+        title: '测试提醒',
+        body: '通知提醒工作正常！会议或待办临近时将按此方式提醒你。',
+        link: '',
+        kind: 'meeting',
+      },
+    }),
+  );
+}
+
+export async function onReminderTriggered(
+  cb: (payload: ReminderNotificationPayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<ReminderNotificationPayload>).detail;
+      if (detail) cb(detail);
+    };
+    window.addEventListener('preview:reminder', handler);
+    return () => window.removeEventListener('preview:reminder', handler);
+  }
+  return listen<ReminderNotificationPayload>('reminder:triggered', (event) => {
+    cb(event.payload);
+  });
+}
+
 export async function onPluginsChanged(cb: () => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {
     return () => {};

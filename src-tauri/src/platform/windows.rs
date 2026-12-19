@@ -10,6 +10,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+    REG_OPTION_NON_VOLATILE, REG_SZ,
+};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -377,6 +381,37 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
             Ok(())
         } else {
             Err(format!("ShellExecuteW failed with code {code}"))
+        }
+    }
+}
+
+/// Ensures the app's AppUserModelID is registered under HKCU so Windows 10/11
+/// Toast notifications work in both portable (.zip) and installed builds without admin rights.
+pub fn ensure_notification_aumid(app_id: &str, display_name: &str) {
+    let subkey: Vec<u16> = format!("Software\\Classes\\AppUserModelId\\{app_id}\0")
+        .encode_utf16()
+        .collect();
+    let val_name: Vec<u16> = "DisplayName\0".encode_utf16().collect();
+    let display: Vec<u16> = format!("{display_name}\0").encode_utf16().collect();
+
+    unsafe {
+        let mut hkey = HKEY::default();
+        let status = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        );
+        if status.is_ok() {
+            let bytes =
+                std::slice::from_raw_parts(display.as_ptr() as *const u8, display.len() * 2);
+            let _ = RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), 0, REG_SZ, Some(bytes));
+            let _ = RegCloseKey(hkey);
         }
     }
 }

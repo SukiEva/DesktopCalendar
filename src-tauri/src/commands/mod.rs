@@ -7,6 +7,7 @@ use tauri::menu::{CheckMenuItem, MenuItem};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 pub struct TrayMenuState {
     pub show_item: MenuItem<Wry>,
@@ -474,6 +475,55 @@ pub async fn open_external_url(url: String) -> Result<(), ApiError> {
             code: "OPEN_URL_FAILED".into(),
             message: msg,
         })
+}
+
+#[tauri::command]
+pub fn send_test_notification(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+) -> Result<(), ApiError> {
+    crate::platform::ensure_notification_aumid(
+        &app.config().identifier,
+        app.config()
+            .product_name
+            .as_deref()
+            .unwrap_or("DesktopCalendar"),
+    );
+    let is_en = db
+        .get_settings()
+        .map(|s| s.window.locale == "en-US")
+        .unwrap_or(false);
+    let (title, body) = if is_en {
+        (
+            "Test Reminder",
+            "Notifications are working! You'll see reminders like this before meetings.",
+        )
+    } else {
+        (
+            "测试提醒",
+            "通知提醒工作正常！会议或待办临近时将按此方式提醒你。",
+        )
+    };
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| ApiError {
+            code: "NOTIFICATION_FAILED".into(),
+            message: e.to_string(),
+        })?;
+    let _ = app.emit(
+        "reminder:triggered",
+        serde_json::json!({
+            "id": format!("test-{}", Utc::now().timestamp_millis()),
+            "title": title,
+            "body": body,
+            "link": "",
+            "kind": "meeting",
+        }),
+    );
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -32,6 +32,17 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
     }
 }
 
+pub fn ensure_notification_aumid(app_id: &str, display_name: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        windows::ensure_notification_aumid(app_id, display_name);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app_id, display_name);
+    }
+}
+
 pub fn open_external_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
