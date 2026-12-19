@@ -54,6 +54,7 @@ pub struct PluginExecutionInput {
     pub window: PluginWindow,
     pub locale: String,
     pub allow_insecure_tls: bool,
+    pub proxy: crate::domain::ProxySettings,
 }
 
 #[derive(Debug)]
@@ -438,7 +439,10 @@ async fn execute_js_operation(
     redactor: Arc<SecretRedactor>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
 ) -> Result<String, String> {
-    let http_client = Arc::new(build_plugin_http_client(input.allow_insecure_tls)?);
+    let http_client = Arc::new(build_plugin_http_client(
+        input.allow_insecure_tls,
+        &input.proxy,
+    )?);
     let allowed_patterns = Arc::new(input.plugin.manifest.permissions.network.clone());
 
     let rt = AsyncRuntime::new().map_err(|e| format!("failed to init JS runtime: {e}"))?;
@@ -819,6 +823,7 @@ export function mapMeeting(m) {
             window: PluginWindow::from_now(1_765_000_000, 7, 30),
             locale: "zh-CN".into(),
             allow_insecure_tls: false,
+            proxy: crate::domain::ProxySettings::default(),
         })
         .await
         .expect("plugin sync should succeed");
@@ -844,6 +849,7 @@ export function mapMeeting(m) {
             window: PluginWindow::from_now(1_765_000_000, 7, 30),
             locale: "zh-CN".into(),
             allow_insecure_tls: false,
+            proxy: crate::domain::ProxySettings::default(),
         })
         .await;
         assert!(test_out.ok);
@@ -862,6 +868,7 @@ export function mapMeeting(m) {
             window: PluginWindow::from_now(1_765_000_000, 7, 30),
             locale: "zh-CN".into(),
             allow_insecure_tls: false,
+            proxy: crate::domain::ProxySettings::default(),
         })
         .await
         .unwrap_err();

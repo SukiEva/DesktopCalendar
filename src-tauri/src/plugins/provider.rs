@@ -34,18 +34,16 @@ pub async fn sync_plugin_source(
 
     let now = Utc::now().timestamp();
     let initial_state = db.get_plugin_source_state(source_id).unwrap_or_default();
-    let locale = db
-        .get_settings()
-        .map(|s| s.window.locale)
-        .unwrap_or_else(|_| "zh-CN".to_string());
+    let app_settings = db.get_settings().unwrap_or_default();
 
     let input = PluginExecutionInput {
         plugin,
         plugin_config: cfg.plugin_config.clone(),
         initial_state,
         window: PluginWindow::from_now(now, cfg.window_past_days, cfg.window_future_days),
-        locale,
+        locale: app_settings.window.locale,
         allow_insecure_tls: cfg.allow_insecure_tls,
+        proxy: app_settings.proxy,
     };
 
     match run_plugin_sync(input).await {
@@ -121,10 +119,7 @@ pub async fn test_plugin_source_config(
     let initial_state = source_id
         .and_then(|sid| db.get_plugin_source_state(sid).ok())
         .unwrap_or_default();
-    let locale = db
-        .get_settings()
-        .map(|s| s.window.locale)
-        .unwrap_or_else(|_| "zh-CN".to_string());
+    let app_settings = db.get_settings().unwrap_or_default();
     let now = Utc::now().timestamp();
 
     let output = run_plugin_test(PluginExecutionInput {
@@ -132,8 +127,9 @@ pub async fn test_plugin_source_config(
         plugin_config: effective_plugin_config,
         initial_state,
         window: PluginWindow::from_now(now, window_past_days, window_future_days),
-        locale,
+        locale: app_settings.window.locale,
         allow_insecure_tls,
+        proxy: app_settings.proxy,
     })
     .await;
 

@@ -118,6 +118,15 @@ let previewSettings: AppSettings = {
     port: 17890,
     token: 'preview-token',
   },
+  proxy: {
+    mode: 'system',
+    url: '',
+    scopes: {
+      updates: true,
+      feeds: true,
+      plugins: true,
+    },
+  },
 };
 
 function createSeedPreviewTodos(): Todo[] {

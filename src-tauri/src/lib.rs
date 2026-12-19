@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod domain;
+pub mod net;
 pub mod platform;
 pub mod plugins;
 pub mod server;
@@ -60,17 +61,12 @@ pub fn run() {
             let _ = db.auto_complete_ended_meetings(now);
             let _ = db.silence_missed_reminders(now);
 
-            let http_client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(20))
-                .build()
-                .expect("failed to build reqwest client");
             let push_mgr = LocalPushServerManager::new();
             let plugin_registry = Arc::new(plugins::registry::PluginRegistry::new(
                 data_dir.join("plugins"),
             ));
 
             app.manage(db);
-            app.manage(http_client);
             app.manage(plugin_registry);
             push_mgr.reconfigure(app.handle().clone(), &settings.local_push);
             app.manage(push_mgr);
@@ -279,7 +275,17 @@ pub fn run() {
                     interval.tick().await;
                     let now = Utc::now().timestamp();
                     let db = sync_handle.state::<Arc<Database>>();
-                    let client = sync_handle.state::<reqwest::Client>().inner().clone();
+                    let proxy_settings = db
+                        .get_settings()
+                        .map(|s| s.proxy)
+                        .unwrap_or_default();
+                    let client = net::build_http_client(
+                        &proxy_settings,
+                        net::ProxyScope::Feeds,
+                        Duration::from_secs(20),
+                        false,
+                    )
+                    .unwrap_or_else(|_| reqwest::Client::new());
                     let registry =
                         sync_handle.state::<Arc<plugins::registry::PluginRegistry>>();
                     let Ok(sources) = db.list_sources() else {

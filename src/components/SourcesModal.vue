@@ -456,6 +456,34 @@ async function persistSettings(successMsg = t('toast.saved')) {
   showToast(successMsg);
 }
 
+async function saveProxySettings() {
+  if (!settings.value) return;
+  try {
+    await persistSettings(t('settings.proxySaved'));
+  } catch (err) {
+    showToast(t('settings.proxySaveError', { err: String(err) }));
+  }
+}
+
+async function setProxyMode(mode: 'system' | 'custom' | 'direct') {
+  if (!settings.value) return;
+  settings.value.proxy.mode = mode;
+  // When switching to custom with an empty URL, wait for the user to enter a URL and click Apply
+  if (mode === 'custom' && !settings.value.proxy.url.trim()) {
+    return;
+  }
+  await saveProxySettings();
+}
+
+async function toggleProxyScope(key: 'updates' | 'feeds' | 'plugins') {
+  if (!settings.value) return;
+  settings.value.proxy.scopes[key] = !settings.value.proxy.scopes[key];
+  if (settings.value.proxy.mode === 'custom' && !settings.value.proxy.url.trim()) {
+    return;
+  }
+  await saveProxySettings();
+}
+
 function selectedLightName(): string {
   const preset = LIGHT_THEME_PRESETS.find((p) => p.id === props.lightTheme);
   return preset ? getThemePresetName(preset, props.locale) : '';
@@ -1082,6 +1110,129 @@ async function handleCheckUpdates() {
                   >
                     {{ t('settings.apply') }}
                   </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Network Proxy -->
+            <section class="space-y-2">
+              <div class="flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                <span>{{ t('settings.proxyTitle') }}</span>
+                <InfoTooltip :text="t('settings.proxyTip')" />
+              </div>
+
+              <div class="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
+                <div class="flex items-center justify-between gap-4 px-3.5 py-3">
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.proxyMode') }}</div>
+                  <div class="grid w-64 grid-cols-3 gap-1 rounded-xl bg-[var(--recessed)] p-1">
+                    <button
+                      type="button"
+                      class="rounded-lg py-1 text-[11px] font-medium transition"
+                      :class="
+                        settings.proxy.mode === 'system'
+                          ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                      "
+                      @click="setProxyMode('system')"
+                    >
+                      {{ t('settings.proxyModeSystem') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg py-1 text-[11px] font-medium transition"
+                      :class="
+                        settings.proxy.mode === 'custom'
+                          ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                      "
+                      @click="setProxyMode('custom')"
+                    >
+                      {{ t('settings.proxyModeCustom') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-lg py-1 text-[11px] font-medium transition"
+                      :class="
+                        settings.proxy.mode === 'direct'
+                          ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-strong)]'
+                      "
+                      @click="setProxyMode('direct')"
+                    >
+                      {{ t('settings.proxyModeDirect') }}
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="settings.proxy.mode === 'custom'"
+                  class="flex items-center justify-between gap-3 px-3.5 py-3"
+                >
+                  <div class="shrink-0 font-medium text-[var(--ink-strong)]">{{ t('settings.proxyUrl') }}</div>
+                  <div class="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                    <input
+                      v-model="settings.proxy.url"
+                      type="text"
+                      :placeholder="t('settings.proxyUrlPlaceholder')"
+                      class="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      @keydown.enter.prevent="saveProxySettings"
+                    />
+                    <button
+                      type="button"
+                      class="shrink-0 rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+                      @click="saveProxySettings"
+                    >
+                      {{ t('settings.apply') }}
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="settings.proxy.mode !== 'direct'"
+                  class="space-y-2.5 px-3.5 py-3"
+                >
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.proxyScopes') }}</div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <label
+                      class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px] text-[var(--ink-secondary)] select-none"
+                      @click="toggleProxyScope('updates')"
+                    >
+                      <span class="truncate">{{ t('settings.proxyScopeUpdates') }}</span>
+                      <ToggleSwitch
+                        :model-value="settings.proxy.scopes.updates"
+                        size="sm"
+                        :aria-label="t('settings.proxyScopeUpdates')"
+                        @click.stop
+                        @update:model-value="toggleProxyScope('updates')"
+                      />
+                    </label>
+                    <label
+                      class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px] text-[var(--ink-secondary)] select-none"
+                      @click="toggleProxyScope('feeds')"
+                    >
+                      <span class="truncate">{{ t('settings.proxyScopeFeeds') }}</span>
+                      <ToggleSwitch
+                        :model-value="settings.proxy.scopes.feeds"
+                        size="sm"
+                        :aria-label="t('settings.proxyScopeFeeds')"
+                        @click.stop
+                        @update:model-value="toggleProxyScope('feeds')"
+                      />
+                    </label>
+                    <label
+                      class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px] text-[var(--ink-secondary)] select-none"
+                      @click="toggleProxyScope('plugins')"
+                    >
+                      <span class="truncate">{{ t('settings.proxyScopePlugins') }}</span>
+                      <ToggleSwitch
+                        :model-value="settings.proxy.scopes.plugins"
+                        size="sm"
+                        :aria-label="t('settings.proxyScopePlugins')"
+                        @click.stop
+                        @update:model-value="toggleProxyScope('plugins')"
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
             </section>

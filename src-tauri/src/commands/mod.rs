@@ -421,8 +421,10 @@ pub fn update_settings(
     app: AppHandle,
     db: State<'_, Arc<Database>>,
     push_mgr: State<'_, LocalPushServerManager>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSettings, ApiError> {
+    settings.proxy.url = settings.proxy.url.trim().to_string();
+    crate::net::validate_proxy_settings(&settings.proxy).map_err(ApiError::from)?;
     db.save_settings(&settings).map_err(ApiError::from)?;
     push_mgr.reconfigure(app.clone(), &settings.local_push);
 
@@ -597,7 +599,6 @@ pub fn delete_source(
 pub async fn trigger_source_sync(
     app: AppHandle,
     db: State<'_, Arc<Database>>,
-    http_client: State<'_, reqwest::Client>,
     registry: State<'_, Arc<crate::plugins::registry::PluginRegistry>>,
     id: String,
 ) -> Result<SyncReport, ApiError> {
@@ -612,7 +613,18 @@ pub async fn trigger_source_sync(
     let sync_res = if source_type == crate::domain::SourceType::Plugin {
         crate::plugins::provider::sync_plugin_source(&db, &registry, &id).await
     } else {
-        SyncEngine::sync_pull_source(&db, &id, http_client.inner().clone()).await
+        let proxy_settings = db.get_settings().map(|s| s.proxy).unwrap_or_default();
+        let http_client = crate::net::build_http_client(
+            &proxy_settings,
+            crate::net::ProxyScope::Feeds,
+            std::time::Duration::from_secs(20),
+            false,
+        )
+        .map_err(|msg| ApiError {
+            code: "SYNC_FAILED".into(),
+            message: msg,
+        })?;
+        SyncEngine::sync_pull_source(&db, &id, http_client).await
     };
     match sync_res {
         Ok(report) => {
@@ -1024,8 +1036,19 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 
 #[tauri::command]
 pub async fn check_for_updates(
-    http_client: State<'_, reqwest::Client>,
+    db: State<'_, Arc<Database>>,
 ) -> Result<UpdateCheckResult, ApiError> {
+    let proxy_settings = db.get_settings().map(|s| s.proxy).unwrap_or_default();
+    let http_client = crate::net::build_http_client(
+        &proxy_settings,
+        crate::net::ProxyScope::Updates,
+        std::time::Duration::from_secs(20),
+        false,
+    )
+    .map_err(|msg| ApiError {
+        code: "UPDATE_CHECK_FAILED".into(),
+        message: msg,
+    })?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let releases_page = format!("https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases");
     let api_url = format!(

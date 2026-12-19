@@ -448,6 +448,9 @@ impl Database {
             if let Some(raw) = get_setting_raw(conn, "local_push")? {
                 settings.local_push = serde_json::from_str(&raw)?;
             }
+            if let Some(raw) = get_setting_raw(conn, "proxy")? {
+                settings.proxy = serde_json::from_str(&raw)?;
+            }
             Ok(settings)
         })
     }
@@ -459,6 +462,7 @@ impl Database {
             put_setting_raw(&tx, "reminders", &serde_json::to_string(&settings.reminders)?)?;
             put_setting_raw(&tx, "general", &serde_json::to_string(&settings.general)?)?;
             put_setting_raw(&tx, "local_push", &serde_json::to_string(&settings.local_push)?)?;
+            put_setting_raw(&tx, "proxy", &serde_json::to_string(&settings.proxy)?)?;
             tx.commit()?;
             Ok(())
         })

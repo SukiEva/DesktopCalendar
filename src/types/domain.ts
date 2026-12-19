@@ -212,11 +212,26 @@ export interface LocalPushSettings {
   token: string;
 }
 
+export type ProxyMode = 'system' | 'custom' | 'direct';
+
+export interface ProxyScopes {
+  updates: boolean;
+  feeds: boolean;
+  plugins: boolean;
+}
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  url: string;
+  scopes: ProxyScopes;
+}
+
 export interface AppSettings {
   window: WindowSettings;
   reminders: ReminderSettings;
   general: GeneralSettings;
   local_push: LocalPushSettings;
+  proxy: ProxySettings;
 }
 
 export function deriveQuadrant(todo: Pick<Todo, 'important' | 'urgent'>): Quadrant {

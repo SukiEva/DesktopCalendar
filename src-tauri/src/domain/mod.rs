@@ -325,12 +325,68 @@ impl Default for LocalPushSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    System,
+    Custom,
+    Direct,
+}
+
+impl Default for ProxyMode {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyScopes {
+    #[serde(default = "default_true")]
+    pub updates: bool,
+    #[serde(default = "default_true")]
+    pub feeds: bool,
+    #[serde(default = "default_true")]
+    pub plugins: bool,
+}
+
+impl Default for ProxyScopes {
+    fn default() -> Self {
+        Self {
+            updates: true,
+            feeds: true,
+            plugins: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxySettings {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub scopes: ProxyScopes,
+}
+
+impl Default for ProxySettings {
+    fn default() -> Self {
+        Self {
+            mode: ProxyMode::System,
+            url: String::new(),
+            scopes: ProxyScopes::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppSettings {
     pub window: WindowSettings,
     pub reminders: ReminderSettings,
     pub general: GeneralSettings,
     pub local_push: LocalPushSettings,
+    #[serde(default)]
+    pub proxy: ProxySettings,
 }
 
 #[derive(Debug, Error)]

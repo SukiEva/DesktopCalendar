@@ -37,12 +37,17 @@ pub struct HttpBridgeResponse {
     pub body: String,
 }
 
-pub fn build_plugin_http_client(allow_insecure_tls: bool) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_millis(MAX_SINGLE_FETCH_TIMEOUT_MS))
-        .danger_accept_invalid_certs(allow_insecure_tls)
-        .build()
-        .map_err(|e| format!("failed to build plugin http client: {e}"))
+pub fn build_plugin_http_client(
+    allow_insecure_tls: bool,
+    proxy: &crate::domain::ProxySettings,
+) -> Result<reqwest::Client, String> {
+    crate::net::build_http_client(
+        proxy,
+        crate::net::ProxyScope::Plugins,
+        Duration::from_millis(MAX_SINGLE_FETCH_TIMEOUT_MS),
+        allow_insecure_tls,
+    )
+    .map_err(|e| format!("failed to build plugin http client: {e}"))
 }
 
 pub async fn execute_http_request(
