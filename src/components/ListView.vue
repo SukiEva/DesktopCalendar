@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2, Video } from 'lucide-vue-next';
+import SubtaskTree from '@/components/SubtaskTree.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
+import { buildChildrenMap, getSubtreeStats } from '@/utils/todoTree';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -39,6 +41,41 @@ const collapsedGroups = ref<Record<GroupKey, boolean>>({
   unscheduled: true,
 });
 const completedExpanded = ref(false);
+const expandedIds = ref<Set<string>>(new Set());
+
+const todosById = computed(() => new Map(props.todos.map((item) => [item.id, item])));
+const childrenMap = computed(() => buildChildrenMap(props.todos));
+
+function isExpanded(id: string): boolean {
+  return Boolean(props.searching) || expandedIds.value.has(id);
+}
+
+function toggleExpand(id: string) {
+  const next = new Set(expandedIds.value);
+  if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  expandedIds.value = next;
+}
+
+function statsFor(id: string) {
+  return getSubtreeStats(id, childrenMap.value);
+}
+
+function openCreateSubtask(parent: Todo) {
+  const next = new Set(expandedIds.value);
+  next.add(parent.id);
+  expandedIds.value = next;
+  emit('openCreate', {
+    parent_id: parent.id,
+    kind: 'task',
+    important: parent.important,
+    urgent: parent.urgent,
+    schedule: { kind: 'none' },
+  });
+}
 
 const GROUP_META = computed<Array<{ key: GroupKey; label: string; color: string }>>(() => [
   { key: 'overdue', label: t('list.overdue'), color: 'text-[#C5503B]' },
@@ -95,6 +132,7 @@ const allGroups = computed(() => {
   };
 
   for (const todo of props.todos) {
+    if (todo.parent_id && todosById.value.has(todo.parent_id)) continue;
     if (todo.completed_at !== null) continue;
     buckets[classifyTodo(todo, todayStr, tomorrowStr, next7Str)].push(todo);
   }
@@ -196,7 +234,7 @@ function toggleGroupCollapsed(key: GroupKey) {
 
 const completedTodos = computed(() =>
   props.todos
-    .filter((t) => t.completed_at !== null)
+    .filter((t) => (!t.parent_id || !todosById.value.has(t.parent_id)) && t.completed_at !== null)
     .sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0)),
 );
 
@@ -268,49 +306,83 @@ function scheduleBadge(todo: Todo): string | null {
             v-for="todo in group.items"
             :key="todo.id"
             draggable="true"
-            class="group flex min-w-0 cursor-grab items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)] active:cursor-grabbing"
+            class="group flex min-w-0 cursor-grab flex-col rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 text-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)] active:cursor-grabbing"
             @dragstart="onDragStart($event, todo)"
             @dragend="onDragEnd"
           >
-            <button
-              type="button"
-              class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] transition hover:border-[var(--accent)]"
-              @click="emit('toggleComplete', todo.id, true)"
+            <div class="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] transition hover:border-[var(--accent)]"
+                @click="emit('toggleComplete', todo.id, true)"
+              />
+              <span
+                class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                :class="quadrantBadgeClass(deriveQuadrant(todo))"
+              >
+                {{ deriveQuadrant(todo) }}
+              </span>
+              <Video v-if="todo.kind === 'meeting'" class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <span
+                class="min-w-0 flex-1 cursor-pointer truncate text-[var(--ink)]"
+                :title="todo.title"
+                @click="emit('edit', todo)"
+              >
+                {{ todo.title }}
+              </span>
+              <button
+                v-if="statsFor(todo.id).total > 0"
+                type="button"
+                class="flex shrink-0 items-center gap-0.5 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)] transition hover:text-[var(--ink-strong)]"
+                :title="isExpanded(todo.id) ? t('subtask.collapse') : t('subtask.expand')"
+                @click.stop="toggleExpand(todo.id)"
+              >
+                <ChevronDown v-if="isExpanded(todo.id)" class="h-2.5 w-2.5" />
+                <ChevronRight v-else class="h-2.5 w-2.5" />
+                <span class="tabular-nums">{{ statsFor(todo.id).completed }}/{{ statsFor(todo.id).total }}</span>
+              </button>
+              <span v-if="scheduleBadge(todo)" class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]">
+                {{ scheduleBadge(todo) }}
+              </span>
+              <button
+                v-if="todo.link"
+                type="button"
+                class="shrink-0 rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
+                :title="t('quadrant.openLink', { url: todo.link })"
+                @click.stop="openExternalUrl(todo.link)"
+              >
+                <ExternalLink class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="hidden shrink-0 rounded p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:flex"
+                :title="t('subtask.add')"
+                @click.stop="openCreateSubtask(todo)"
+              >
+                <Plus class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="hidden shrink-0 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:flex"
+                :title="t('quadrant.delete')"
+                @click="emit('delete', todo.id)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <SubtaskTree
+              v-if="statsFor(todo.id).total > 0 && isExpanded(todo.id)"
+              :parent-id="todo.id"
+              :children-map="childrenMap"
+              :expanded-ids="expandedIds"
+              :auto-expand="Boolean(searching)"
+              @toggle-expand="toggleExpand"
+              @toggle-complete="(id, done) => emit('toggleComplete', id, done)"
+              @open-create-subtask="openCreateSubtask"
+              @edit="emit('edit', $event)"
+              @delete="emit('delete', $event)"
             />
-            <span
-              class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-              :class="quadrantBadgeClass(deriveQuadrant(todo))"
-            >
-              {{ deriveQuadrant(todo) }}
-            </span>
-            <Video v-if="todo.kind === 'meeting'" class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-            <span
-              class="min-w-0 flex-1 cursor-pointer truncate text-[var(--ink)]"
-              :title="todo.title"
-              @click="emit('edit', todo)"
-            >
-              {{ todo.title }}
-            </span>
-            <span v-if="scheduleBadge(todo)" class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]">
-              {{ scheduleBadge(todo) }}
-            </span>
-            <button
-              v-if="todo.link"
-              type="button"
-              class="shrink-0 rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
-              :title="t('quadrant.openLink', { url: todo.link })"
-              @click.stop="openExternalUrl(todo.link)"
-            >
-              <ExternalLink class="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              class="hidden shrink-0 text-[var(--ink-faint)] transition hover:text-[#C5503B] group-hover:flex"
-              :title="t('quadrant.delete')"
-              @click="emit('delete', todo.id)"
-            >
-              <Trash2 class="h-3.5 w-3.5" />
-            </button>
           </li>
         </ul>
       </section>

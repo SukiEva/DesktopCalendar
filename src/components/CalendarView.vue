@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, ExternalLink, Plus, Video } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, CornerDownRight, ExternalLink, Plus, Video } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import { currentLocale, t } from '@/i18n';
 import {
@@ -9,6 +9,7 @@ import {
   isLeavingContainer,
   readDraggedTodoId,
 } from '@/utils/dragState';
+import { getAncestorTitles } from '@/utils/todoTree';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -34,6 +35,13 @@ const emit = defineEmits<{
 
 const cursorDate = ref(new Date());
 const dragOverKey = ref<string | null>(null);
+const todosById = computed(() => new Map(props.todos.map((item) => [item.id, item])));
+
+function todoTooltip(todo: Todo, prefix?: string): string {
+  const ancestors = getAncestorTitles(todosById.value, todo);
+  const path = ancestors.length > 0 ? `${ancestors.join(' › ')} › ${todo.title}` : todo.title;
+  return prefix ? `${prefix} ${path}` : path;
+}
 
 // Timeline state (shared by Week & Day views)
 const WEEK_HOUR_HEIGHT = 48;
@@ -666,7 +674,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 v-for="todo in singleDayTodosOnDate(cell.dateStr)"
                 :key="todo.id"
                 draggable="true"
-                :title="todo.schedule.kind === 'timed' ? `${formatTimeHm(todo.schedule.start_at)} ${todo.title}` : todo.title"
+                :title="todoTooltip(todo, todo.schedule.kind === 'timed' ? formatTimeHm(todo.schedule.start_at) : undefined)"
                 class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium transition"
                 :class="
                   todo.completed_at
@@ -679,6 +687,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 @dragend="onDragEnd"
                 @click="emit('edit', todo)"
               >
+                <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
                 <Video v-if="todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                 <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
                 <button
@@ -703,7 +712,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="bar in week.spans"
               :key="`${week.key}-${bar.todo.id}`"
               draggable="true"
-              :title="bar.todo.title"
+              :title="todoTooltip(bar.todo)"
               class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-[10px] font-medium transition"
               :class="[
                 bar.todo.completed_at
@@ -721,6 +730,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragend="onDragEnd"
               @click="emit('edit', bar.todo)"
             >
+              <CornerDownRight v-if="bar.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
               <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
               <button
                 v-if="bar.todo.link"
@@ -784,7 +794,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="todo in allDayTodosOnDate(day.dateStr)"
               :key="todo.id"
               draggable="true"
-              :title="todo.title"
+              :title="todoTooltip(todo)"
               class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium"
               :class="
                 todo.completed_at
@@ -794,6 +804,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @dragstart="onDragStart($event, todo)"
               @click="emit('edit', todo)"
             >
+              <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
               <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
               <button
                 v-if="todo.link"
@@ -869,7 +880,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               :key="item.todo.id"
               data-todo-block="true"
               draggable="true"
-              :title="item.todo.schedule.kind === 'timed' ? `${formatTimeHm(item.todo.schedule.start_at)} ${item.todo.title}` : item.todo.title"
+              :title="todoTooltip(item.todo, item.todo.schedule.kind === 'timed' ? formatTimeHm(item.todo.schedule.start_at) : undefined)"
               class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1 py-0.5 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
               :class="
                 item.todo.completed_at
@@ -903,7 +914,10 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                   <ExternalLink class="h-2.5 w-2.5" />
                 </button>
               </div>
-              <div class="truncate font-semibold">{{ item.todo.title }}</div>
+              <div class="flex items-center gap-0.5 truncate font-semibold">
+                <CornerDownRight v-if="item.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+                <span class="truncate">{{ item.todo.title }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -929,7 +943,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             v-for="todo in allDayTodosOnDate(activeDayStr)"
             :key="todo.id"
             draggable="true"
-            :title="todo.title"
+            :title="todoTooltip(todo)"
             class="flex max-w-full cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium transition"
             :class="
               todo.completed_at
@@ -939,6 +953,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             @dragstart="onDragStart($event, todo)"
             @click="emit('edit', todo)"
           >
+            <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
             <span class="truncate">{{ todo.title }}</span>
             <button
               v-if="todo.link"
@@ -1029,7 +1044,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               :key="item.todo.id"
               data-todo-block="true"
               draggable="true"
-              :title="`${timedRangeLabel(item.todo)} ${item.todo.title}`"
+              :title="todoTooltip(item.todo, timedRangeLabel(item.todo))"
               class="absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded-xl border border-l-[3.5px] px-2.5 py-1.5 shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition hover:shadow-md"
               :class="
                 item.todo.completed_at
@@ -1050,6 +1065,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             >
               <div class="flex min-w-0 items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
+                  <CornerDownRight v-if="item.todo.parent_id" class="h-3 w-3 shrink-0 opacity-70" />
                   <Video v-if="item.todo.kind === 'meeting'" class="h-3 w-3 shrink-0" />
                   <span class="truncate text-xs font-semibold">{{ item.todo.title }}</span>
                   <span class="shrink-0 rounded bg-black/5 px-1 py-0.5 text-[9px] font-medium opacity-80">

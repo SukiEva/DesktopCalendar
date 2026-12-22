@@ -125,6 +125,7 @@ export type Schedule =
 
 export interface Todo {
   id: string;
+  parent_id: string | null;
   title: string;
   notes: string;
   link: string;
@@ -142,6 +143,7 @@ export interface Todo {
 }
 
 export interface CreateTodoInput {
+  parent_id?: string | null;
   title: string;
   notes?: string;
   link?: string;
@@ -154,6 +156,7 @@ export interface CreateTodoInput {
 
 export interface UpdateTodoInput {
   id: string;
+  parent_id?: string | null;
   title?: string;
   notes?: string;
   link?: string;

@@ -172,21 +172,36 @@ const hasActiveFilters = computed(
 );
 
 const filteredTodos = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  return todos.value.filter((todo) => {
+  const base = todos.value.filter((todo) => {
     if (sourceFilter.value === 'local' && todo.source_id !== null) return false;
     if (sourceFilter.value === 'default' && todo.source_id !== null) {
       const visible = sourceVisibilityMap.value.get(todo.source_id);
       if (visible === false) return false;
     }
     if (kindFilter.value !== 'all' && todo.kind !== kindFilter.value) return false;
-    if (q) {
-      const inTitle = todo.title.toLowerCase().includes(q);
-      const inNotes = todo.notes.toLowerCase().includes(q);
-      if (!inTitle && !inNotes) return false;
-    }
     return true;
   });
+
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return base;
+
+  const byId = new Map(base.map((t) => [t.id, t]));
+  const includedIds = new Set<string>();
+  for (const todo of base) {
+    const inTitle = todo.title.toLowerCase().includes(q);
+    const inNotes = todo.notes.toLowerCase().includes(q);
+    if (inTitle || inNotes) {
+      includedIds.add(todo.id);
+      let cursor = todo.parent_id;
+      while (cursor && !includedIds.has(cursor)) {
+        const parent = byId.get(cursor);
+        if (!parent) break;
+        includedIds.add(parent.id);
+        cursor = parent.parent_id;
+      }
+    }
+  }
+  return base.filter((t) => includedIds.has(t.id));
 });
 
 function resetFilters() {
@@ -774,10 +789,14 @@ function toggleRightCollapse() {
 
     <TodoEditorModal
       :state="todoModal"
+      :todos="todos"
       @close="todoModal = null"
       @create="handleCreate"
       @save="handleSaveTodo"
       @delete="handleDelete"
+      @open-create-subtask="openCreateModal"
+      @edit-todo="openEditModal"
+      @toggle-complete="handleToggleComplete"
     />
 
     <SourcesModal

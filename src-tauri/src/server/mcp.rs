@@ -170,13 +170,14 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_todos",
-            "description": "List todos from DesktopCalendar with optional filters by completion status, quadrant (Q1-Q4), kind (task/meeting), date range, or keyword.",
+            "description": "List todos from DesktopCalendar with optional filters by completion status, quadrant (Q1-Q4), kind (task/meeting), parent_id, date range, or keyword.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "include_completed": { "type": "boolean", "default": false, "description": "Whether to include completed todos." },
                     "quadrant": { "type": "string", "enum": ["Q1", "Q2", "Q3", "Q4"], "description": "Filter by Eisenhower quadrant (Q1=important+urgent, Q2=important, Q3=urgent, Q4=neither)." },
                     "kind": { "type": "string", "enum": ["task", "meeting"], "description": "Filter by todo kind." },
+                    "parent_id": { "type": ["string", "null"], "description": "Filter by parent todo ID (pass null for top-level todos only)." },
                     "date_from": { "type": "string", "description": "Inclusive start date filter (YYYY-MM-DD)." },
                     "date_to": { "type": "string", "description": "Inclusive end date filter (YYYY-MM-DD)." },
                     "query": { "type": "string", "description": "Case-insensitive substring search across title and notes." }
@@ -199,6 +200,7 @@ fn tool_definitions() -> Value {
                 "required": ["title"],
                 "properties": {
                     "title": { "type": "string", "description": "Todo title (non-empty)." },
+                    "parent_id": { "type": ["string", "null"], "description": "Optional parent todo ID to create a nested subtask." },
                     "notes": { "type": "string", "description": "Optional detailed notes." },
                     "link": { "type": "string", "description": "Optional http:// or https:// URL (e.g. meeting link or doc URL)." },
                     "kind": { "type": "string", "enum": ["task", "meeting"], "default": "task" },
@@ -224,6 +226,7 @@ fn tool_definitions() -> Value {
                 "required": ["id"],
                 "properties": {
                     "id": { "type": "string", "description": "Target todo ID." },
+                    "parent_id": { "type": ["string", "null"], "description": "Set parent todo ID, or null to move to top-level." },
                     "title": { "type": "string" },
                     "notes": { "type": "string" },
                     "link": { "type": "string" },
@@ -449,6 +452,7 @@ fn todo_to_json(todo: &Todo) -> Value {
     };
     json!({
         "id": todo.id,
+        "parent_id": todo.parent_id,
         "title": todo.title,
         "notes": todo.notes,
         "link": todo.link,
@@ -476,6 +480,11 @@ fn handle_list_todos(db: &Arc<crate::db::Database>, args: Value) -> Value {
             Err(e) => return tool_err(e),
         },
         None => None,
+    };
+    let parent_id_filter: Option<Option<&str>> = match args.get("parent_id") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => v.as_str().map(Some),
     };
     let date_from = args.get("date_from").and_then(Value::as_str);
     let date_to = args.get("date_to").and_then(Value::as_str);
@@ -506,6 +515,11 @@ fn handle_list_todos(db: &Arc<crate::db::Database>, args: Value) -> Value {
             }
             if let Some(kf) = kind_filter {
                 if t.kind != kf {
+                    return false;
+                }
+            }
+            if let Some(pf) = parent_id_filter {
+                if t.parent_id.as_deref() != pf {
                     return false;
                 }
             }
@@ -616,7 +630,13 @@ fn handle_create_todo(state: &PushAppState, args: Value) -> Value {
         },
     };
 
+    let parent_id = args
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
     let input = CreateTodoInput {
+        parent_id,
         title: title.to_string(),
         notes,
         link,
@@ -663,8 +683,18 @@ fn handle_update_todo(state: &PushAppState, args: Value) -> Value {
         },
     };
 
+    let parent_id = match args.get("parent_id") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => match v.as_str() {
+            Some(s) => Some(Some(s.to_string())),
+            None => return tool_err("parent_id must be a string or null"),
+        },
+    };
+
     let input = UpdateTodoInput {
         id: id.to_string(),
+        parent_id,
         title: args.get("title").and_then(Value::as_str).map(str::to_string),
         notes: args.get("notes").and_then(Value::as_str).map(str::to_string),
         link: args.get("link").and_then(Value::as_str).map(str::to_string),

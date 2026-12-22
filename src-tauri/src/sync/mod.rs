@@ -375,6 +375,7 @@ mod tests {
         let evt1 = todos.iter().find(|t| t.external_id.as_deref() == Some("evt-1")).unwrap();
         db.update_todo(UpdateTodoInput {
             id: evt1.id.clone(),
+            parent_id: None,
             title: None,
             notes: Some("My local prep notes".into()),
             link: None,

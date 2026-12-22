@@ -145,6 +145,7 @@ function createSeedPreviewTodos(): Todo[] {
   return [
     {
       id: 'preview-1',
+      parent_id: null,
       title: '产品评审会',
       notes: '同步桌面嵌入窗口与外部来源契约',
       link: 'https://claude.ai',
@@ -166,6 +167,7 @@ function createSeedPreviewTodos(): Todo[] {
     },
     {
       id: 'preview-2',
+      parent_id: null,
       title: '提交 Q4 架构文档',
       notes: '',
       link: 'https://github.com/SukiEva/DesktopCalendar',
@@ -186,7 +188,62 @@ function createSeedPreviewTodos(): Todo[] {
       updated_at: now - 1800,
     },
     {
+      id: 'preview-2-1',
+      parent_id: 'preview-2',
+      title: '梳理数据模型与迁移脚本',
+      notes: '',
+      link: '',
+      kind: 'task',
+      important: true,
+      urgent: false,
+      schedule: { kind: 'all_day', start_date: todayStr, end_date: todayStr },
+      remind_before_minutes: null,
+      completed_at: now - 600,
+      source_id: null,
+      external_id: null,
+      sort_order: 0,
+      created_at: now - 1700,
+      updated_at: now - 600,
+    },
+    {
+      id: 'preview-2-2',
+      parent_id: 'preview-2',
+      title: '补充前端多级交互说明',
+      notes: '',
+      link: '',
+      kind: 'task',
+      important: true,
+      urgent: false,
+      schedule: { kind: 'all_day', start_date: tomorrowStr, end_date: tomorrowStr },
+      remind_before_minutes: null,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      sort_order: 0,
+      created_at: now - 1600,
+      updated_at: now - 1600,
+    },
+    {
+      id: 'preview-2-2-1',
+      parent_id: 'preview-2-2',
+      title: '确认日历子任务展示样式',
+      notes: '',
+      link: '',
+      kind: 'task',
+      important: true,
+      urgent: false,
+      schedule: { kind: 'none' },
+      remind_before_minutes: null,
+      completed_at: null,
+      source_id: null,
+      external_id: null,
+      sort_order: 0,
+      created_at: now - 1500,
+      updated_at: now - 1500,
+    },
+    {
       id: 'preview-3',
+      parent_id: null,
       title: '回复测试环境权限申请',
       notes: '',
       link: '',
@@ -204,6 +261,7 @@ function createSeedPreviewTodos(): Todo[] {
     },
     {
       id: 'preview-4',
+      parent_id: null,
       title: '整理无排期灵感清单',
       notes: '拖拽我到右侧日历可以快速排期',
       link: '',
@@ -238,6 +296,7 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
   const schedule = input.schedule ?? { kind: 'none' };
   const todo: Todo = {
     id: `preview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    parent_id: input.parent_id ?? null,
     title: input.title.trim(),
     notes: input.notes ?? '',
     link: input.link?.trim() ?? '',
@@ -271,6 +330,7 @@ export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
   const nextSchedule = input.schedule ?? current.schedule;
   const updated: Todo = {
     ...current,
+    parent_id: input.parent_id !== undefined ? input.parent_id : current.parent_id,
     title: input.title !== undefined ? input.title.trim() : current.title,
     notes: input.notes !== undefined ? input.notes : current.notes,
     link: input.link !== undefined ? input.link.trim() : current.link,
@@ -311,7 +371,18 @@ export async function deleteTodo(id: string): Promise<void> {
     await invoke<void>('delete_todo', { id });
     return;
   }
-  previewTodos = previewTodos.filter((t) => t.id !== id);
+  const toDelete = new Set<string>([id]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const item of previewTodos) {
+      if (item.parent_id && toDelete.has(item.parent_id) && !toDelete.has(item.id)) {
+        toDelete.add(item.id);
+        added = true;
+      }
+    }
+  }
+  previewTodos = previewTodos.filter((t) => !toDelete.has(t.id));
 }
 
 export async function reorderTodos(orderedIds: string[]): Promise<void> {

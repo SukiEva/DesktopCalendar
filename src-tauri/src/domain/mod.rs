@@ -63,9 +63,19 @@ impl Default for Schedule {
     }
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Todo {
     pub id: TodoId,
+    #[serde(default)]
+    pub parent_id: Option<TodoId>,
     pub title: String,
     pub notes: String,
     #[serde(default)]
@@ -97,6 +107,8 @@ impl Todo {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateTodoInput {
+    #[serde(default)]
+    pub parent_id: Option<TodoId>,
     pub title: String,
     #[serde(default)]
     pub notes: String,
@@ -118,6 +130,8 @@ pub struct CreateTodoInput {
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateTodoInput {
     pub id: TodoId,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub parent_id: Option<Option<TodoId>>,
     pub title: Option<String>,
     pub notes: Option<String>,
     pub link: Option<String>,

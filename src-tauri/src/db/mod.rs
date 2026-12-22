@@ -188,6 +188,36 @@ impl Database {
             let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
             migrate_res?;
         }
+
+        // Migration v4: add `parent_id` self-referencing foreign key for multi-level tasks
+        let applied_v4: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 4",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v4.is_none() {
+            let has_parent_id: bool = conn
+                .prepare("PRAGMA table_info(todos)")?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|name| name == "parent_id");
+            let tx = conn.unchecked_transaction()?;
+            if !has_parent_id {
+                tx.execute_batch(
+                    "ALTER TABLE todos ADD COLUMN parent_id TEXT REFERENCES todos(id) ON DELETE CASCADE;",
+                )?;
+            }
+            tx.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_todos_parent_id ON todos(parent_id);",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?1)",
+                params![Utc::now().timestamp()],
+            )?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -202,14 +232,14 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at
+                        sort_order, created_at, updated_at, parent_id
                  FROM todos
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
             } else {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at
+                        sort_order, created_at, updated_at, parent_id
                  FROM todos
                  WHERE completed_at IS NULL
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
@@ -237,19 +267,28 @@ impl Database {
         };
         validate_todo_fields(&input.title, &input.link, input.kind, &input.schedule, remind)?;
 
+        let parent_id = input
+            .parent_id
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+
         let now = Utc::now().timestamp();
         let id = Uuid::now_v7().to_string();
         let (sk, sd, ed, sa, ea) = schedule_to_columns(&input.schedule);
 
         self.with_conn(|conn| {
+            if let Some(ref pid) = parent_id {
+                validate_parent_id(conn, None, pid)?;
+            }
             conn.execute(
                 "INSERT INTO todos (
-                    id, title, notes, link, kind, important, urgent,
+                    id, parent_id, title, notes, link, kind, important, urgent,
                     schedule_kind, start_date, end_date, start_at, end_at,
                     remind_before_minutes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     id,
+                    parent_id,
                     input.title.trim(),
                     input.notes,
                     input.link.trim(),
@@ -273,6 +312,19 @@ impl Database {
     pub fn update_todo(&self, input: UpdateTodoInput) -> Result<Todo, DomainError> {
         self.with_conn(|conn| {
             let current = get_todo_by_id(conn, &input.id)?;
+            let parent_id = match input.parent_id {
+                None => current.parent_id,
+                Some(None) => None,
+                Some(Some(raw)) => {
+                    let trimmed = raw.trim().to_string();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        validate_parent_id(conn, Some(&input.id), &trimmed)?;
+                        Some(trimmed)
+                    }
+                }
+            };
             let title = input.title.unwrap_or(current.title);
             let notes = input.notes.unwrap_or(current.notes);
             let link = input.link.unwrap_or(current.link);
@@ -294,13 +346,15 @@ impl Database {
 
             conn.execute(
                 "UPDATE todos
-                 SET title = ?2, notes = ?3, link = ?4, kind = ?5, important = ?6, urgent = ?7,
-                     schedule_kind = ?8, start_date = ?9, end_date = ?10,
-                     start_at = ?11, end_at = ?12, remind_before_minutes = ?13,
-                     updated_at = ?14
+                 SET parent_id = ?2, title = ?3, notes = ?4, link = ?5, kind = ?6,
+                     important = ?7, urgent = ?8,
+                     schedule_kind = ?9, start_date = ?10, end_date = ?11,
+                     start_at = ?12, end_at = ?13, remind_before_minutes = ?14,
+                     updated_at = ?15
                  WHERE id = ?1",
                 params![
                     input.id,
+                    parent_id,
                     title.trim(),
                     notes,
                     link.trim(),
@@ -405,7 +459,7 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at
+                        sort_order, created_at, updated_at, parent_id
                  FROM todos
                  WHERE schedule_kind = 'timed'
                    AND completed_at IS NULL
@@ -764,12 +818,63 @@ pub fn schedule_to_columns(
     }
 }
 
+fn validate_parent_id(
+    conn: &Connection,
+    self_id: Option<&str>,
+    parent_id: &str,
+) -> Result<(), DomainError> {
+    if let Some(sid) = self_id {
+        if sid == parent_id {
+            return Err(DomainError::Validation(
+                "a todo cannot be its own parent".into(),
+            ));
+        }
+    }
+    let mut visited = std::collections::HashSet::new();
+    let mut cursor = Some(parent_id.to_string());
+    let mut first = true;
+    while let Some(curr) = cursor {
+        if !visited.insert(curr.clone()) {
+            return Err(DomainError::Validation(
+                "parent relationship cycle detected".into(),
+            ));
+        }
+        if let Some(sid) = self_id {
+            if curr == sid {
+                return Err(DomainError::Validation(
+                    "cannot set a descendant as parent".into(),
+                ));
+            }
+        }
+        let next: Option<Option<String>> = conn
+            .query_row(
+                "SELECT parent_id FROM todos WHERE id = ?1",
+                params![curr],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match next {
+            None => {
+                if first {
+                    return Err(DomainError::NotFound(format!("parent todo {parent_id}")));
+                }
+                break;
+            }
+            Some(parent_opt) => {
+                first = false;
+                cursor = parent_opt;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
     conn.query_row(
         "SELECT id, title, notes, link, kind, important, urgent,
                 schedule_kind, start_date, end_date, start_at, end_at,
                 remind_before_minutes, completed_at, source_id, external_id,
-                sort_order, created_at, updated_at
+                sort_order, created_at, updated_at, parent_id
          FROM todos WHERE id = ?1",
         params![id],
         map_todo_row,
@@ -796,6 +901,7 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
 
     Ok(Todo {
         id: row.get(0)?,
+        parent_id: row.get(19)?,
         title: row.get(1)?,
         notes: row.get(2)?,
         link: row.get(3)?,
@@ -822,6 +928,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let todo = db
             .create_todo(CreateTodoInput {
+                parent_id: None,
                 title: "Weekly Sync".into(),
                 notes: "".into(),
                 link: "".into(),
@@ -855,6 +962,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         // Missed reminder (trigger at 1000 - 600 = 400, now = 1000)
         db.create_todo(CreateTodoInput {
+            parent_id: None,
             title: "Old Meeting".into(),
             notes: "".into(),
             link: "".into(),
@@ -874,6 +982,7 @@ mod tests {
         // Upcoming reminder (trigger at 5000 - 600 = 4400)
         let upcoming = db
             .create_todo(CreateTodoInput {
+                parent_id: None,
                 title: "Upcoming Review".into(),
                 notes: "".into(),
                 link: "".into(),
@@ -897,6 +1006,7 @@ mod tests {
         // Reschedule to 8000 (trigger at 7400) -> fires again
         db.update_todo(UpdateTodoInput {
             id: upcoming.id.clone(),
+            parent_id: None,
             title: None,
             notes: None,
             link: None,
@@ -931,6 +1041,7 @@ mod tests {
         // 2. Todo CRUD + schedule downgrade clears reminder
         let t = db
             .create_todo(CreateTodoInput {
+                parent_id: None,
                 title: "Timed Task".into(),
                 notes: "Initial".into(),
                 link: "https://example.com/spec".into(),
@@ -949,6 +1060,7 @@ mod tests {
         let downgraded = db
             .update_todo(UpdateTodoInput {
                 id: t.id.clone(),
+                parent_id: None,
                 title: Some("All-day Task".into()),
                 notes: None,
                 link: None,
@@ -1037,5 +1149,136 @@ mod tests {
         assert_eq!(src.source_type, SourceType::OutlookLocal);
         let fetched = db.get_source(&src.id).unwrap();
         assert_eq!(fetched.source_type, SourceType::OutlookLocal);
+    }
+
+    #[test]
+    fn multi_level_subtasks_cycle_prevention_and_cascade_delete() {
+        let db = Database::open_in_memory().unwrap();
+        let root = db
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Project Launch".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: true,
+                urgent: true,
+                schedule: Schedule::None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        let child = db
+            .create_todo(CreateTodoInput {
+                parent_id: Some(root.id.clone()),
+                title: "Write Docs".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: true,
+                urgent: false,
+                schedule: Schedule::AllDay {
+                    start_date: "2026-12-23".into(),
+                    end_date: "2026-12-23".into(),
+                },
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        let grandchild = db
+            .create_todo(CreateTodoInput {
+                parent_id: Some(child.id.clone()),
+                title: "Draft API Section".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: false,
+                urgent: false,
+                schedule: Schedule::None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+
+        assert_eq!(child.parent_id.as_deref(), Some(root.id.as_str()));
+        assert_eq!(grandchild.parent_id.as_deref(), Some(child.id.as_str()));
+
+        // Self-parent rejected
+        let self_err = db.update_todo(UpdateTodoInput {
+            id: root.id.clone(),
+            parent_id: Some(Some(root.id.clone())),
+            title: None,
+            notes: None,
+            link: None,
+            kind: None,
+            important: None,
+            urgent: None,
+            schedule: None,
+            remind_before_minutes: None,
+        });
+        assert!(matches!(self_err, Err(DomainError::Validation(_))));
+
+        // Cycle rejected: root -> grandchild
+        let cycle_err = db.update_todo(UpdateTodoInput {
+            id: root.id.clone(),
+            parent_id: Some(Some(grandchild.id.clone())),
+            title: None,
+            notes: None,
+            link: None,
+            kind: None,
+            important: None,
+            urgent: None,
+            schedule: None,
+            remind_before_minutes: None,
+        });
+        assert!(matches!(cycle_err, Err(DomainError::Validation(_))));
+
+        // Reparent grandchild directly under root, then detach to top-level
+        let moved = db
+            .update_todo(UpdateTodoInput {
+                id: grandchild.id.clone(),
+                parent_id: Some(Some(root.id.clone())),
+                title: None,
+                notes: None,
+                link: None,
+                kind: None,
+                important: None,
+                urgent: None,
+                schedule: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        assert_eq!(moved.parent_id.as_deref(), Some(root.id.as_str()));
+
+        let detached = db
+            .update_todo(UpdateTodoInput {
+                id: grandchild.id.clone(),
+                parent_id: Some(None),
+                title: None,
+                notes: None,
+                link: None,
+                kind: None,
+                important: None,
+                urgent: None,
+                schedule: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        assert_eq!(detached.parent_id, None);
+
+        // Re-attach grandchild under child and verify cascade delete of root removes whole subtree
+        db.update_todo(UpdateTodoInput {
+            id: grandchild.id.clone(),
+            parent_id: Some(Some(child.id.clone())),
+            title: None,
+            notes: None,
+            link: None,
+            kind: None,
+            important: None,
+            urgent: None,
+            schedule: None,
+            remind_before_minutes: None,
+        })
+        .unwrap();
+
+        db.delete_todo(&root.id).unwrap();
+        assert!(db.list_todos(true).unwrap().is_empty());
     }
 }

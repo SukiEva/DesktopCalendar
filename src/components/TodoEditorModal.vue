@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { Bell, Calendar, ExternalLink, Link2, Trash2, Video, X } from 'lucide-vue-next';
+import { Bell, Calendar, Check, ExternalLink, Link2, Plus, Trash2, Video, X } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
+import { buildChildrenMap, buildParentOptions } from '@/utils/todoTree';
 import {
   formatLocalDate,
   type CreateTodoInput,
@@ -21,6 +22,7 @@ export type TodoModalState =
 
 const props = defineProps<{
   state: TodoModalState;
+  todos: Todo[];
 }>();
 
 const emit = defineEmits<{
@@ -28,9 +30,13 @@ const emit = defineEmits<{
   create: [input: CreateTodoInput];
   save: [input: UpdateTodoInput];
   delete: [id: string];
+  openCreateSubtask: [draft: Partial<CreateTodoInput>];
+  editTodo: [todo: Todo];
+  toggleComplete: [id: string, completed: boolean];
 }>();
 
 const titleInputRef = ref<HTMLInputElement | null>(null);
+const parentId = ref<string | null>(null);
 const title = ref('');
 const notes = ref('');
 const link = ref('');
@@ -83,6 +89,7 @@ watch(
 
     if (st.mode === 'edit') {
       const t = st.todo;
+      parentId.value = t.parent_id ?? null;
       title.value = t.title;
       notes.value = t.notes;
       link.value = t.link ?? '';
@@ -93,6 +100,7 @@ watch(
       applyScheduleToFields(t.schedule, todayStr, defStart, defEnd);
     } else {
       const d = st.draft;
+      parentId.value = d.parent_id ?? null;
       title.value = d.title ?? '';
       notes.value = d.notes ?? '';
       link.value = d.link ?? '';
@@ -158,6 +166,28 @@ const isEditMode = computed(() => props.state?.mode === 'edit');
 const isFromExternal = computed(
   () => props.state?.mode === 'edit' && Boolean(props.state.todo.source_id),
 );
+const parentOptions = computed(() =>
+  buildParentOptions(
+    props.todos,
+    props.state?.mode === 'edit' ? props.state.todo.id : null,
+  ),
+);
+const directSubtasks = computed(() => {
+  if (props.state?.mode !== 'edit') return [];
+  return buildChildrenMap(props.todos).get(props.state.todo.id) ?? [];
+});
+
+function handleAddChildSubtask() {
+  if (props.state?.mode !== 'edit') return;
+  const parent = props.state.todo;
+  emit('openCreateSubtask', {
+    parent_id: parent.id,
+    kind: 'task',
+    important: parent.important,
+    urgent: parent.urgent,
+    schedule: { kind: 'none' },
+  });
+}
 
 function handleSubmit() {
   const st = props.state;
@@ -217,6 +247,7 @@ function handleSubmit() {
 
   if (st.mode === 'create') {
     emit('create', {
+      parent_id: parentId.value,
       title: trimmedTitle,
       notes: notes.value,
       link: trimmedLink,
@@ -229,6 +260,7 @@ function handleSubmit() {
   } else {
     emit('save', {
       id: st.todo.id,
+      parent_id: parentId.value,
       title: trimmedTitle,
       notes: notes.value,
       link: trimmedLink,
@@ -259,7 +291,7 @@ function handleKeydown(e: KeyboardEvent) {
     @click.self="emit('close')"
     @keydown="handleKeydown"
   >
-    <div class="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
+    <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
       <header class="mb-4 flex items-center justify-between border-b border-[var(--border)] pb-3">
         <div class="flex items-center gap-2">
           <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[var(--accent)]" />
@@ -293,6 +325,19 @@ function handleKeydown(e: KeyboardEvent) {
             :placeholder="t('editor.titlePlaceholder')"
             class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
+        </div>
+
+        <div>
+          <label class="mb-1 block font-medium text-[var(--ink-secondary)]">{{ t('editor.parentLabel') }}</label>
+          <select
+            v-model="parentId"
+            class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          >
+            <option :value="null">{{ t('editor.parentNone') }}</option>
+            <option v-for="opt in parentOptions" :key="opt.id" :value="opt.id">
+              {{ `${'— '.repeat(opt.depth)}${opt.title}` }}
+            </option>
+          </select>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
@@ -481,6 +526,56 @@ function handleKeydown(e: KeyboardEvent) {
             :placeholder="t('editor.notesPlaceholder')"
             class="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
           />
+        </div>
+
+        <div v-if="isEditMode" class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5">
+          <div class="mb-1.5 flex items-center justify-between">
+            <span class="font-medium text-[var(--ink-secondary)]">
+              {{ t('editor.subtasks') }}
+              <span v-if="directSubtasks.length > 0" class="tabular-nums text-[var(--ink-muted)]">
+                ({{ directSubtasks.filter((s) => s.completed_at !== null).length }}/{{ directSubtasks.length }})
+              </span>
+            </span>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg bg-[var(--recessed)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:text-[var(--ink-strong)]"
+              @click="handleAddChildSubtask"
+            >
+              <Plus class="h-3 w-3" />
+              <span>{{ t('editor.addSubtask') }}</span>
+            </button>
+          </div>
+          <ul v-if="directSubtasks.length > 0" class="max-h-28 space-y-1 overflow-y-auto">
+            <li
+              v-for="sub in directSubtasks"
+              :key="sub.id"
+              class="flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-[var(--recessed)]"
+            >
+              <button
+                type="button"
+                class="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition"
+                :class="
+                  sub.completed_at
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                "
+                @click="emit('toggleComplete', sub.id, sub.completed_at === null)"
+              >
+                <Check v-if="sub.completed_at" class="h-2 w-2 stroke-[3]" />
+              </button>
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate text-left"
+                :class="sub.completed_at ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'"
+                @click="emit('editTodo', sub)"
+              >
+                {{ sub.title }}
+              </button>
+            </li>
+          </ul>
+          <p v-else class="text-[11px] text-[var(--ink-muted)]">
+            {{ t('editor.subtasksEmpty') }}
+          </p>
         </div>
 
         <p v-if="errorMsg" class="rounded-xl bg-[#C5503B]/15 px-3 py-2 text-[#C5503B]">
