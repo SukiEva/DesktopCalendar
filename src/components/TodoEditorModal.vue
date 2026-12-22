@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { Bell, Calendar, Check, ExternalLink, Link2, Plus, Trash2, Video, X } from 'lucide-vue-next';
+import { Bell, Calendar, Check, ExternalLink, Link2, Plus, Repeat, Trash2, Video, X } from 'lucide-vue-next';
 import InfoTooltip from '@/components/InfoTooltip.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
@@ -8,6 +8,8 @@ import { buildChildrenMap, buildParentOptions } from '@/utils/todoTree';
 import {
   formatLocalDate,
   type CreateTodoInput,
+  type RecurrenceFreq,
+  type RecurrenceRule,
   type RemindMinutes,
   type Schedule,
   type Todo,
@@ -49,7 +51,43 @@ const endDate = ref('');
 const startDateTime = ref('');
 const endDateTime = ref('');
 const remindBefore = ref<RemindMinutes | null>(null);
+const recurrenceFreq = ref<'none' | RecurrenceFreq>('none');
+const recurrenceInterval = ref<number>(1);
+const recurrenceWeekdays = ref<number[]>([]);
+const recurrenceUntil = ref<string>('');
 const errorMsg = ref('');
+
+const WEEKDAY_OPTIONS = computed(() => [
+  { value: 1, label: t('calendar.w0') },
+  { value: 2, label: t('calendar.w1') },
+  { value: 3, label: t('calendar.w2') },
+  { value: 4, label: t('calendar.w3') },
+  { value: 5, label: t('calendar.w4') },
+  { value: 6, label: t('calendar.w5') },
+  { value: 7, label: t('calendar.w6') },
+]);
+
+function toggleRecurrenceWeekday(wd: number) {
+  if (recurrenceWeekdays.value.includes(wd)) {
+    recurrenceWeekdays.value = recurrenceWeekdays.value.filter((d) => d !== wd);
+  } else {
+    recurrenceWeekdays.value = [...recurrenceWeekdays.value, wd].sort((a, b) => a - b);
+  }
+}
+
+function applyRecurrenceToFields(rule: RecurrenceRule | null | undefined) {
+  if (!rule) {
+    recurrenceFreq.value = 'none';
+    recurrenceInterval.value = 1;
+    recurrenceWeekdays.value = [];
+    recurrenceUntil.value = '';
+    return;
+  }
+  recurrenceFreq.value = rule.freq;
+  recurrenceInterval.value = Math.max(1, rule.interval || 1);
+  recurrenceWeekdays.value = [...(rule.weekdays ?? [])];
+  recurrenceUntil.value = rule.until_date ?? '';
+}
 
 const REMIND_OPTIONS = computed<Array<{ value: RemindMinutes | null; label: string }>>(() => [
   { value: null, label: t('editor.remindNone') },
@@ -98,6 +136,7 @@ watch(
       urgent.value = t.urgent;
       remindBefore.value = t.remind_before_minutes;
       applyScheduleToFields(t.schedule, todayStr, defStart, defEnd);
+      applyRecurrenceToFields(t.recurrence);
     } else {
       const d = st.draft;
       parentId.value = d.parent_id ?? null;
@@ -115,6 +154,7 @@ watch(
             ? 10
             : null;
       applyScheduleToFields(sched, todayStr, defStart, defEnd);
+      applyRecurrenceToFields(d.recurrence);
     }
 
     await nextTick();
@@ -244,6 +284,15 @@ function handleSubmit() {
   }
 
   const remindVal = schedule.kind === 'timed' ? remindBefore.value : null;
+  const recurrenceVal: RecurrenceRule | null =
+    schedule.kind !== 'none' && recurrenceFreq.value !== 'none'
+      ? {
+          freq: recurrenceFreq.value,
+          interval: Math.min(365, Math.max(1, Math.floor(Number(recurrenceInterval.value) || 1))),
+          weekdays: recurrenceFreq.value === 'weekly' ? [...recurrenceWeekdays.value] : [],
+          until_date: recurrenceUntil.value.trim() ? recurrenceUntil.value.trim() : null,
+        }
+      : null;
 
   if (st.mode === 'create') {
     emit('create', {
@@ -255,6 +304,7 @@ function handleSubmit() {
       important: important.value,
       urgent: urgent.value,
       schedule,
+      recurrence: recurrenceVal,
       remind_before_minutes: remindVal,
     });
   } else {
@@ -268,6 +318,7 @@ function handleSubmit() {
       important: important.value,
       urgent: urgent.value,
       schedule,
+      recurrence: recurrenceVal,
       remind_before_minutes: remindVal,
     });
   }
@@ -487,6 +538,68 @@ function handleKeydown(e: KeyboardEvent) {
                 {{ opt.label }}
               </option>
             </select>
+          </div>
+        </div>
+
+        <div v-if="scheduleKind !== 'none'" class="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5">
+          <div class="flex items-center gap-2">
+            <Repeat class="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+            <span class="shrink-0 font-medium text-[var(--ink-secondary)]">{{ t('editor.recurrence') }}</span>
+            <select
+              v-model="recurrenceFreq"
+              class="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+            >
+              <option value="none">{{ t('recurrence.none') }}</option>
+              <option value="daily">{{ t('recurrence.daily') }}</option>
+              <option value="weekdays">{{ t('recurrence.weekdaysFull') }}</option>
+              <option value="weekly">{{ t('recurrence.weekly') }}</option>
+              <option value="monthly">{{ t('recurrence.monthly') }}</option>
+              <option value="yearly">{{ t('recurrence.yearly') }}</option>
+            </select>
+          </div>
+
+          <div v-if="recurrenceFreq !== 'none'" class="space-y-2 pt-0.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <div v-if="recurrenceFreq !== 'weekdays'" class="flex items-center gap-1.5">
+                <span class="text-[11px] text-[var(--ink-muted)]">{{ t('recurrence.every') }}</span>
+                <input
+                  v-model.number="recurrenceInterval"
+                  type="number"
+                  min="1"
+                  max="365"
+                  class="tabular-nums w-14 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-center text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <span class="text-[11px] text-[var(--ink-muted)]">
+                  {{ t(`recurrence.unit.${recurrenceFreq}`) }}
+                </span>
+              </div>
+
+              <div class="flex flex-1 items-center justify-end gap-1.5">
+                <span class="text-[11px] text-[var(--ink-muted)]">{{ t('recurrence.until') }}</span>
+                <input
+                  v-model="recurrenceUntil"
+                  type="date"
+                  class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+
+            <div v-if="recurrenceFreq === 'weekly'" class="flex items-center gap-1">
+              <button
+                v-for="wd in WEEKDAY_OPTIONS"
+                :key="wd.value"
+                type="button"
+                class="flex-1 rounded-lg border py-1 text-[11px] font-medium transition"
+                :class="
+                  recurrenceWeekdays.includes(wd.value)
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                "
+                @click="toggleRecurrenceWeekday(wd.value)"
+              >
+                {{ wd.label }}
+              </button>
+            </div>
           </div>
         </div>
 

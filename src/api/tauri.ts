@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { computeNextSchedule } from '@/utils/recurrence';
 import {
   formatLocalDate,
   type AppSettings,
@@ -157,6 +158,12 @@ function createSeedPreviewTodos(): Todo[] {
         start_at: Math.floor(meetingStart.getTime() / 1000),
         end_at: Math.floor(meetingEnd.getTime() / 1000),
       },
+      recurrence: {
+        freq: 'weekly',
+        interval: 1,
+        weekdays: [],
+        until_date: null,
+      },
       remind_before_minutes: 10,
       completed_at: null,
       source_id: null,
@@ -179,6 +186,7 @@ function createSeedPreviewTodos(): Todo[] {
         start_date: tomorrowStr,
         end_date: formatLocalDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3)),
       },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -197,6 +205,7 @@ function createSeedPreviewTodos(): Todo[] {
       important: true,
       urgent: false,
       schedule: { kind: 'all_day', start_date: todayStr, end_date: todayStr },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: now - 600,
       source_id: null,
@@ -215,6 +224,7 @@ function createSeedPreviewTodos(): Todo[] {
       important: true,
       urgent: false,
       schedule: { kind: 'all_day', start_date: tomorrowStr, end_date: tomorrowStr },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -233,6 +243,7 @@ function createSeedPreviewTodos(): Todo[] {
       important: true,
       urgent: false,
       schedule: { kind: 'none' },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -251,6 +262,7 @@ function createSeedPreviewTodos(): Todo[] {
       important: false,
       urgent: true,
       schedule: { kind: 'all_day', start_date: todayStr, end_date: todayStr },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -269,6 +281,7 @@ function createSeedPreviewTodos(): Todo[] {
       important: false,
       urgent: false,
       schedule: { kind: 'none' },
+      recurrence: null,
       remind_before_minutes: null,
       completed_at: null,
       source_id: null,
@@ -304,6 +317,7 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
     important: input.important ?? false,
     urgent: input.urgent ?? false,
     schedule,
+    recurrence: schedule.kind !== 'none' ? (input.recurrence ?? null) : null,
     remind_before_minutes:
       schedule.kind === 'timed'
         ? (input.remind_before_minutes ?? (kind === 'meeting' ? 10 : null))
@@ -338,6 +352,12 @@ export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
     important: input.important ?? current.important,
     urgent: input.urgent ?? current.urgent,
     schedule: nextSchedule,
+    recurrence:
+      nextSchedule.kind === 'none'
+        ? null
+        : input.recurrence !== undefined
+          ? input.recurrence
+          : current.recurrence,
     remind_before_minutes:
       nextSchedule.kind === 'timed'
         ? (input.remind_before_minutes !== undefined
@@ -357,12 +377,29 @@ export async function toggleTodoComplete(id: string, completed: boolean): Promis
   const now = Math.floor(Date.now() / 1000);
   const idx = previewTodos.findIndex((t) => t.id === id);
   if (idx === -1) throw new Error('Todo not found');
+  const current = previewTodos[idx];
   const updated: Todo = {
-    ...previewTodos[idx],
+    ...current,
     completed_at: completed ? now : null,
+    recurrence: completed && current.recurrence ? null : current.recurrence,
     updated_at: now,
   };
-  previewTodos = previewTodos.map((t) => (t.id === id ? updated : t));
+  let nextTodos = previewTodos.map((t) => (t.id === id ? updated : t));
+  if (completed && current.recurrence) {
+    const nextSched = computeNextSchedule(current.schedule, current.recurrence);
+    if (nextSched) {
+      const nextOccurrence: Todo = {
+        ...current,
+        id: `preview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        schedule: nextSched,
+        completed_at: null,
+        created_at: now,
+        updated_at: now,
+      };
+      nextTodos = [nextOccurrence, ...nextTodos];
+    }
+  }
+  previewTodos = nextTodos;
   return updated;
 }
 

@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  Repeat,
   Trash2,
   Video,
 } from 'lucide-vue-next';
@@ -15,6 +16,7 @@ import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import SubtaskTree from '@/components/SubtaskTree.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
+import { formatRecurrenceLabel } from '@/utils/recurrence';
 import {
   beginTodoDrag,
   clearTodoDrag,
@@ -364,11 +366,19 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
                   <span class="min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere]">{{ todo.title }}</span>
                 </div>
                 <div
-                  v-if="scheduleLabel(todo) || statsFor(todo.id).total > 0"
+                  v-if="scheduleLabel(todo) || todo.recurrence || statsFor(todo.id).total > 0"
                   class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--ink-muted)]"
                 >
                   <span v-if="scheduleLabel(todo)" class="tabular-nums truncate">
                     {{ scheduleLabel(todo) }}
+                  </span>
+                  <span
+                    v-if="todo.recurrence"
+                    class="inline-flex items-center gap-0.5 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]"
+                    :title="formatRecurrenceLabel(todo.recurrence, t)"
+                  >
+                    <Repeat class="h-2.5 w-2.5" />
+                    <span>{{ formatRecurrenceLabel(todo.recurrence, t) }}</span>
                   </span>
                   <button
                     v-if="statsFor(todo.id).total > 0"

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2, Video } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Repeat, Trash2, Video } from 'lucide-vue-next';
 import SubtaskTree from '@/components/SubtaskTree.vue';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
+import { formatRecurrenceLabel } from '@/utils/recurrence';
 import { buildChildrenMap, getSubtreeStats } from '@/utils/todoTree';
 import {
   deriveQuadrant,
@@ -341,6 +342,14 @@ function scheduleBadge(todo: Todo): string | null {
                 <ChevronRight v-else class="h-2.5 w-2.5" />
                 <span class="tabular-nums">{{ statsFor(todo.id).completed }}/{{ statsFor(todo.id).total }}</span>
               </button>
+              <span
+                v-if="todo.recurrence"
+                class="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]"
+                :title="formatRecurrenceLabel(todo.recurrence, t)"
+              >
+                <Repeat class="h-2.5 w-2.5" />
+                <span>{{ formatRecurrenceLabel(todo.recurrence, t) }}</span>
+              </span>
               <span v-if="scheduleBadge(todo)" class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]">
                 {{ scheduleBadge(todo) }}
               </span>

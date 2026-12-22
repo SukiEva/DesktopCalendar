@@ -123,6 +123,15 @@ export type Schedule =
   | { kind: 'all_day'; start_date: string; end_date: string }
   | { kind: 'timed'; start_at: number; end_at: number | null };
 
+export type RecurrenceFreq = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
+
+export interface RecurrenceRule {
+  freq: RecurrenceFreq;
+  interval: number;
+  weekdays: number[];
+  until_date: string | null;
+}
+
 export interface Todo {
   id: string;
   parent_id: string | null;
@@ -133,6 +142,7 @@ export interface Todo {
   important: boolean;
   urgent: boolean;
   schedule: Schedule;
+  recurrence: RecurrenceRule | null;
   remind_before_minutes: RemindMinutes | null;
   completed_at: number | null;
   source_id: string | null;
@@ -151,6 +161,7 @@ export interface CreateTodoInput {
   important?: boolean;
   urgent?: boolean;
   schedule?: Schedule;
+  recurrence?: RecurrenceRule | null;
   remind_before_minutes?: RemindMinutes | null;
 }
 
@@ -164,6 +175,7 @@ export interface UpdateTodoInput {
   important?: boolean;
   urgent?: boolean;
   schedule?: Schedule;
+  recurrence?: RecurrenceRule | null;
   remind_before_minutes?: RemindMinutes | null;
 }
 

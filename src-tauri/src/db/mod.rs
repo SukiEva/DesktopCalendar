@@ -6,9 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
 use crate::domain::{
-    validate_todo_fields, AppSettings, CreateSourceInput, CreateTodoInput, DomainError,
-    ReminderSettings, Schedule, SourceType, SourceView, Todo, TodoKind, UpdateSourceInput,
-    UpdateTodoInput,
+    compute_next_schedule, normalize_and_validate_recurrence, validate_todo_fields, AppSettings,
+    CreateSourceInput, CreateTodoInput, DomainError, RecurrenceRule, ReminderSettings, Schedule,
+    SourceType, SourceView, Todo, TodoKind, UpdateSourceInput, UpdateTodoInput,
 };
 
 const MIGRATION_0001: &str = include_str!("../../migrations/0001_init.sql");
@@ -218,6 +218,31 @@ impl Database {
             )?;
             tx.commit()?;
         }
+
+        // Migration v5: add `recurrence_json` for recurring tasks/meetings
+        let applied_v5: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 5",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v5.is_none() {
+            let has_recurrence: bool = conn
+                .prepare("PRAGMA table_info(todos)")?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|name| name == "recurrence_json");
+            let tx = conn.unchecked_transaction()?;
+            if !has_recurrence {
+                tx.execute_batch("ALTER TABLE todos ADD COLUMN recurrence_json TEXT;")?;
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?1)",
+                params![Utc::now().timestamp()],
+            )?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -232,14 +257,14 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id
+                        sort_order, created_at, updated_at, parent_id, recurrence_json
                  FROM todos
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
             } else {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id
+                        sort_order, created_at, updated_at, parent_id, recurrence_json
                  FROM todos
                  WHERE completed_at IS NULL
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
@@ -266,6 +291,11 @@ impl Database {
             None
         };
         validate_todo_fields(&input.title, &input.link, input.kind, &input.schedule, remind)?;
+        let recurrence = normalize_and_validate_recurrence(input.recurrence, &input.schedule)?;
+        let recurrence_json = recurrence
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
 
         let parent_id = input
             .parent_id
@@ -284,8 +314,8 @@ impl Database {
                 "INSERT INTO todos (
                     id, parent_id, title, notes, link, kind, important, urgent,
                     schedule_kind, start_date, end_date, start_at, end_at,
-                    remind_before_minutes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    recurrence_json, remind_before_minutes, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     id,
                     parent_id,
@@ -300,6 +330,7 @@ impl Database {
                     ed,
                     sa,
                     ea,
+                    recurrence_json,
                     remind.map(i64::from),
                     now,
                     now,
@@ -332,6 +363,15 @@ impl Database {
             let important = input.important.unwrap_or(current.important);
             let urgent = input.urgent.unwrap_or(current.urgent);
             let schedule = input.schedule.unwrap_or(current.schedule);
+            let raw_recurrence = match input.recurrence {
+                None => current.recurrence,
+                Some(explicit) => explicit,
+            };
+            let recurrence = normalize_and_validate_recurrence(raw_recurrence, &schedule)?;
+            let recurrence_json = recurrence
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?;
             let mut remind = match input.remind_before_minutes {
                 Some(explicit) => explicit,
                 None => current.remind_before_minutes,
@@ -349,8 +389,8 @@ impl Database {
                  SET parent_id = ?2, title = ?3, notes = ?4, link = ?5, kind = ?6,
                      important = ?7, urgent = ?8,
                      schedule_kind = ?9, start_date = ?10, end_date = ?11,
-                     start_at = ?12, end_at = ?13, remind_before_minutes = ?14,
-                     updated_at = ?15
+                     start_at = ?12, end_at = ?13, recurrence_json = ?14,
+                     remind_before_minutes = ?15, updated_at = ?16
                  WHERE id = ?1",
                 params![
                     input.id,
@@ -366,6 +406,7 @@ impl Database {
                     ed,
                     sa,
                     ea,
+                    recurrence_json,
                     remind.map(i64::from),
                     now,
                 ],
@@ -378,14 +419,35 @@ impl Database {
         let now = Utc::now().timestamp();
         let completed_at = if completed { Some(now) } else { None };
         self.with_conn(|conn| {
-            let affected = conn.execute(
-                "UPDATE todos SET completed_at = ?2, updated_at = ?3 WHERE id = ?1",
-                params![id, completed_at, now],
-            )?;
-            if affected == 0 {
-                return Err(DomainError::NotFound(format!("todo {id}")));
+            let tx = conn.unchecked_transaction()?;
+            let current = get_todo_by_id(&tx, id)?;
+
+            if completed {
+                if let Some(ref rule) = current.recurrence {
+                    // Mark current occurrence completed and detach recurrence rule from history
+                    tx.execute(
+                        "UPDATE todos SET completed_at = ?2, recurrence_json = NULL, updated_at = ?3 WHERE id = ?1",
+                        params![id, completed_at, now],
+                    )?;
+                    if let Some(next_sched) = compute_next_schedule(&current.schedule, rule) {
+                        spawn_next_recurring_todo(&tx, &current, &next_sched, rule, now)?;
+                    }
+                } else {
+                    tx.execute(
+                        "UPDATE todos SET completed_at = ?2, updated_at = ?3 WHERE id = ?1",
+                        params![id, completed_at, now],
+                    )?;
+                }
+            } else {
+                tx.execute(
+                    "UPDATE todos SET completed_at = NULL, updated_at = ?2 WHERE id = ?1",
+                    params![id, now],
+                )?;
             }
-            get_todo_by_id(conn, id)
+
+            let updated = get_todo_by_id(&tx, id)?;
+            tx.commit()?;
+            Ok(updated)
         })
     }
 
@@ -415,12 +477,33 @@ impl Database {
     }
 
     /// One-shot auto-complete for ended meetings (respects manual undo).
+    /// Also rolls forward recurring meetings to their next scheduled occurrence.
     pub fn auto_complete_ended_meetings(&self, now_utc: i64) -> Result<usize, DomainError> {
         self.with_conn(|conn| {
-            let count = conn.execute(
+            let tx = conn.unchecked_transaction()?;
+            let mut stmt = tx.prepare(
+                "SELECT id, title, notes, link, kind, important, urgent,
+                        schedule_kind, start_date, end_date, start_at, end_at,
+                        remind_before_minutes, completed_at, source_id, external_id,
+                        sort_order, created_at, updated_at, parent_id, recurrence_json
+                 FROM todos
+                 WHERE kind = 'meeting'
+                   AND completed_at IS NULL
+                   AND end_at IS NOT NULL
+                   AND end_at <= ?1
+                   AND recurrence_json IS NOT NULL
+                   AND (auto_completed_for_end_at IS NULL OR auto_completed_for_end_at != end_at)",
+            )?;
+            let recurring_ended: Vec<Todo> = stmt
+                .query_map(params![now_utc], map_todo_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+
+            let count = tx.execute(
                 "UPDATE todos
                  SET completed_at = ?1,
                      auto_completed_for_end_at = end_at,
+                     recurrence_json = NULL,
                      updated_at = ?1
                  WHERE kind = 'meeting'
                    AND completed_at IS NULL
@@ -429,6 +512,16 @@ impl Database {
                    AND (auto_completed_for_end_at IS NULL OR auto_completed_for_end_at != end_at)",
                 params![now_utc],
             )?;
+
+            for meeting in &recurring_ended {
+                if let Some(ref rule) = meeting.recurrence {
+                    if let Some(next_sched) = compute_next_schedule(&meeting.schedule, rule) {
+                        spawn_next_recurring_todo(&tx, meeting, &next_sched, rule, now_utc)?;
+                    }
+                }
+            }
+
+            tx.commit()?;
             Ok(count)
         })
     }
@@ -459,7 +552,7 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id
+                        sort_order, created_at, updated_at, parent_id, recurrence_json
                  FROM todos
                  WHERE schedule_kind = 'timed'
                    AND completed_at IS NULL
@@ -869,12 +962,51 @@ fn validate_parent_id(
     Ok(())
 }
 
+fn spawn_next_recurring_todo(
+    conn: &Connection,
+    current: &Todo,
+    next_schedule: &Schedule,
+    rule: &RecurrenceRule,
+    now: i64,
+) -> Result<(), DomainError> {
+    let next_id = Uuid::now_v7().to_string();
+    let (sk, sd, ed, sa, ea) = schedule_to_columns(next_schedule);
+    let recurrence_json = serde_json::to_string(rule)?;
+    conn.execute(
+        "INSERT INTO todos (
+            id, parent_id, title, notes, link, kind, important, urgent,
+            schedule_kind, start_date, end_date, start_at, end_at,
+            recurrence_json, remind_before_minutes, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        params![
+            next_id,
+            current.parent_id,
+            current.title,
+            current.notes,
+            current.link,
+            current.kind.as_str(),
+            i64::from(current.important),
+            i64::from(current.urgent),
+            sk,
+            sd,
+            ed,
+            sa,
+            ea,
+            recurrence_json,
+            current.remind_before_minutes.map(i64::from),
+            now,
+            now,
+        ],
+    )?;
+    Ok(())
+}
+
 fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
     conn.query_row(
         "SELECT id, title, notes, link, kind, important, urgent,
                 schedule_kind, start_date, end_date, start_at, end_at,
                 remind_before_minutes, completed_at, source_id, external_id,
-                sort_order, created_at, updated_at, parent_id
+                sort_order, created_at, updated_at, parent_id, recurrence_json
          FROM todos WHERE id = ?1",
         params![id],
         map_todo_row,
@@ -898,6 +1030,10 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
         },
         _ => Schedule::None,
     };
+    let recurrence_raw: Option<String> = row.get(20)?;
+    let recurrence = recurrence_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<RecurrenceRule>(s).ok());
 
     Ok(Todo {
         id: row.get(0)?,
@@ -909,6 +1045,7 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
         important: row.get::<_, i64>(5)? != 0,
         urgent: row.get::<_, i64>(6)? != 0,
         schedule,
+        recurrence,
         remind_before_minutes: row.get::<_, Option<i64>>(12)?.map(|v| v as u16),
         completed_at: row.get(13)?,
         source_id: row.get(14)?,
@@ -939,6 +1076,7 @@ mod tests {
                     start_at: 1000,
                     end_at: Some(2000),
                 },
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -973,6 +1111,7 @@ mod tests {
                 start_at: 1000,
                 end_at: Some(2000),
             },
+            recurrence: None,
             remind_before_minutes: Some(Some(10)),
         })
         .unwrap();
@@ -993,6 +1132,7 @@ mod tests {
                     start_at: 5000,
                     end_at: Some(6000),
                 },
+                recurrence: None,
                 remind_before_minutes: Some(Some(10)),
             })
             .unwrap();
@@ -1017,6 +1157,7 @@ mod tests {
                 start_at: 8000,
                 end_at: Some(9000),
             }),
+            recurrence: None,
             remind_before_minutes: None,
         })
         .unwrap();
@@ -1052,6 +1193,7 @@ mod tests {
                     start_at: 10_000,
                     end_at: Some(13_600),
                 },
+                recurrence: None,
                 remind_before_minutes: Some(Some(30)),
             })
             .unwrap();
@@ -1071,6 +1213,7 @@ mod tests {
                     start_date: "2026-12-20".into(),
                     end_date: "2026-12-21".into(),
                 }),
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1164,6 +1307,7 @@ mod tests {
                 important: true,
                 urgent: true,
                 schedule: Schedule::None,
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1180,6 +1324,7 @@ mod tests {
                     start_date: "2026-12-23".into(),
                     end_date: "2026-12-23".into(),
                 },
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1193,6 +1338,7 @@ mod tests {
                 important: false,
                 urgent: false,
                 schedule: Schedule::None,
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1211,6 +1357,7 @@ mod tests {
             important: None,
             urgent: None,
             schedule: None,
+            recurrence: None,
             remind_before_minutes: None,
         });
         assert!(matches!(self_err, Err(DomainError::Validation(_))));
@@ -1226,6 +1373,7 @@ mod tests {
             important: None,
             urgent: None,
             schedule: None,
+            recurrence: None,
             remind_before_minutes: None,
         });
         assert!(matches!(cycle_err, Err(DomainError::Validation(_))));
@@ -1242,6 +1390,7 @@ mod tests {
                 important: None,
                 urgent: None,
                 schedule: None,
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1258,6 +1407,7 @@ mod tests {
                 important: None,
                 urgent: None,
                 schedule: None,
+                recurrence: None,
                 remind_before_minutes: None,
             })
             .unwrap();
@@ -1274,11 +1424,98 @@ mod tests {
             important: None,
             urgent: None,
             schedule: None,
+            recurrence: None,
             remind_before_minutes: None,
         })
         .unwrap();
 
         db.delete_todo(&root.id).unwrap();
         assert!(db.list_todos(true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn recurring_tasks_roll_forward_and_respect_until_date() {
+        use crate::domain::RecurrenceFreq;
+        let db = Database::open_in_memory().unwrap();
+
+        // 1. Weekdays recurrence on a Friday -> rolls forward to Monday
+        let fri = db
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Daily Standup".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: true,
+                urgent: false,
+                schedule: Schedule::AllDay {
+                    start_date: "2026-12-25".into(), // Friday
+                    end_date: "2026-12-25".into(),
+                },
+                recurrence: Some(RecurrenceRule {
+                    freq: RecurrenceFreq::Weekdays,
+                    interval: 1,
+                    weekdays: vec![],
+                    until_date: None,
+                }),
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        assert!(fri.recurrence.is_some());
+
+        let done_fri = db.toggle_todo_complete(&fri.id, true).unwrap();
+        assert!(done_fri.completed_at.is_some());
+        assert!(done_fri.recurrence.is_none());
+
+        let active = db.list_todos(false).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].title, "Daily Standup");
+        assert_eq!(
+            active[0].schedule,
+            Schedule::AllDay {
+                start_date: "2026-12-28".into(), // Monday
+                end_date: "2026-12-28".into(),
+            }
+        );
+
+        // 2. Monthly recurrence on Jan 31 -> clamps to Feb 28 and respects until_date
+        let jan31 = db
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Monthly Bill".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: false,
+                urgent: true,
+                schedule: Schedule::AllDay {
+                    start_date: "2027-01-31".into(),
+                    end_date: "2027-01-31".into(),
+                },
+                recurrence: Some(RecurrenceRule {
+                    freq: RecurrenceFreq::Monthly,
+                    interval: 1,
+                    weekdays: vec![],
+                    until_date: Some("2027-02-28".into()),
+                }),
+                remind_before_minutes: None,
+            })
+            .unwrap();
+
+        db.toggle_todo_complete(&jan31.id, true).unwrap();
+        let active2 = db.list_todos(false).unwrap();
+        let feb28 = active2.iter().find(|t| t.title == "Monthly Bill").unwrap();
+        assert_eq!(
+            feb28.schedule,
+            Schedule::AllDay {
+                start_date: "2027-02-28".into(),
+                end_date: "2027-02-28".into(),
+            }
+        );
+
+        // Completing Feb 28 exceeds until_date (2027-02-28) -> no further instance spawned
+        db.toggle_todo_complete(&feb28.id, true).unwrap();
+        let active3 = db.list_todos(false).unwrap();
+        assert!(!active3.iter().any(|t| t.title == "Monthly Bill"));
     }
 }

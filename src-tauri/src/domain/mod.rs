@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -63,6 +63,33 @@ impl Default for Schedule {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecurrenceFreq {
+    Daily,
+    Weekdays,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+fn default_recurrence_interval() -> u16 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecurrenceRule {
+    pub freq: RecurrenceFreq,
+    #[serde(default = "default_recurrence_interval")]
+    pub interval: u16,
+    /// ISO weekdays 1=Mon .. 7=Sun (used when freq == Weekly; empty = anchor weekday)
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    /// Optional inclusive end date (YYYY-MM-DD)
+    #[serde(default)]
+    pub until_date: Option<String>,
+}
+
 fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
@@ -84,6 +111,8 @@ pub struct Todo {
     pub important: bool,
     pub urgent: bool,
     pub schedule: Schedule,
+    #[serde(default)]
+    pub recurrence: Option<RecurrenceRule>,
     pub remind_before_minutes: Option<u16>,
     pub completed_at: Option<i64>,
     pub source_id: Option<SourceId>,
@@ -122,6 +151,8 @@ pub struct CreateTodoInput {
     pub urgent: bool,
     #[serde(default)]
     pub schedule: Schedule,
+    #[serde(default)]
+    pub recurrence: Option<RecurrenceRule>,
     /// None = apply default reminder for `kind`; Some(None) = explicitly no reminder
     #[serde(default)]
     pub remind_before_minutes: Option<Option<u16>>,
@@ -139,6 +170,8 @@ pub struct UpdateTodoInput {
     pub important: Option<bool>,
     pub urgent: Option<bool>,
     pub schedule: Option<Schedule>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub recurrence: Option<Option<RecurrenceRule>>,
     pub remind_before_minutes: Option<Option<u16>>,
 }
 
@@ -520,6 +553,145 @@ pub fn validate_todo_fields(
     }
 
     Ok(())
+}
+
+pub fn normalize_and_validate_recurrence(
+    rule: Option<RecurrenceRule>,
+    schedule: &Schedule,
+) -> Result<Option<RecurrenceRule>, DomainError> {
+    let Some(mut rule) = rule else {
+        return Ok(None);
+    };
+    if matches!(schedule, Schedule::None) {
+        return Ok(None);
+    }
+    if rule.interval == 0 || rule.interval > 365 {
+        return Err(DomainError::Validation(
+            "recurrence interval must be between 1 and 365".into(),
+        ));
+    }
+    if rule.freq == RecurrenceFreq::Weekly {
+        for &d in &rule.weekdays {
+            if !(1..=7).contains(&d) {
+                return Err(DomainError::Validation(
+                    "recurrence weekdays must be in 1..=7 (Mon..Sun)".into(),
+                ));
+            }
+        }
+        rule.weekdays.sort_unstable();
+        rule.weekdays.dedup();
+    } else {
+        rule.weekdays.clear();
+    }
+    if let Some(ref mut until) = rule.until_date {
+        let trimmed = until.trim().to_string();
+        if trimmed.is_empty() {
+            rule.until_date = None;
+        } else {
+            NaiveDate::parse_from_str(&trimmed, "%Y-%m-%d").map_err(|_| {
+                DomainError::Validation("invalid recurrence until_date format (YYYY-MM-DD)".into())
+            })?;
+            *until = trimmed;
+        }
+    }
+    Ok(Some(rule))
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(28)
+}
+
+fn add_months_clamped(date: NaiveDate, months: i32) -> Option<NaiveDate> {
+    let total = date.year() * 12 + (date.month() as i32 - 1) + months;
+    let year = total.div_euclid(12);
+    let month = (total.rem_euclid(12) + 1) as u32;
+    let day = date.day().min(days_in_month(year, month));
+    NaiveDate::from_ymd_opt(year, month, day)
+}
+
+pub fn compute_next_date(start: NaiveDate, rule: &RecurrenceRule) -> Option<NaiveDate> {
+    let interval = rule.interval.max(1) as i64;
+    let next = match rule.freq {
+        RecurrenceFreq::Daily => start.checked_add_signed(Duration::days(interval))?,
+        RecurrenceFreq::Weekdays => {
+            let mut d = start.checked_add_signed(Duration::days(1))?;
+            while d.weekday().number_from_monday() > 5 {
+                d = d.checked_add_signed(Duration::days(1))?;
+            }
+            d
+        }
+        RecurrenceFreq::Weekly => {
+            if rule.weekdays.is_empty() {
+                start.checked_add_signed(Duration::days(interval * 7))?
+            } else {
+                let mut days = rule.weekdays.clone();
+                days.sort_unstable();
+                days.dedup();
+                let cur_wd = start.weekday().number_from_monday() as u8;
+                if let Some(&next_wd) = days.iter().find(|&&wd| wd > cur_wd) {
+                    start.checked_add_signed(Duration::days((next_wd - cur_wd) as i64))?
+                } else {
+                    let week_mon = start.checked_sub_signed(Duration::days((cur_wd - 1) as i64))?;
+                    let target_mon = week_mon.checked_add_signed(Duration::days(interval * 7))?;
+                    target_mon.checked_add_signed(Duration::days((days[0] - 1) as i64))?
+                }
+            }
+        }
+        RecurrenceFreq::Monthly => add_months_clamped(start, interval as i32)?,
+        RecurrenceFreq::Yearly => add_months_clamped(start, (interval as i32) * 12)?,
+    };
+
+    if let Some(ref until_str) = rule.until_date {
+        if let Ok(until) = NaiveDate::parse_from_str(until_str, "%Y-%m-%d") {
+            if next > until {
+                return None;
+            }
+        }
+    }
+    Some(next)
+}
+
+pub fn compute_next_schedule(schedule: &Schedule, rule: &RecurrenceRule) -> Option<Schedule> {
+    match schedule {
+        Schedule::None => None,
+        Schedule::AllDay {
+            start_date,
+            end_date,
+        } => {
+            let start = NaiveDate::parse_from_str(start_date, "%Y-%m-%d").ok()?;
+            let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d").ok()?;
+            let span_days = (end - start).num_days().max(0);
+            let next_start = compute_next_date(start, rule)?;
+            let next_end = next_start.checked_add_signed(Duration::days(span_days))?;
+            Some(Schedule::AllDay {
+                start_date: next_start.format("%Y-%m-%d").to_string(),
+                end_date: next_end.format("%Y-%m-%d").to_string(),
+            })
+        }
+        Schedule::Timed { start_at, end_at } => {
+            let local_start = Local.timestamp_opt(*start_at, 0).single()?;
+            let next_date = compute_next_date(local_start.date_naive(), rule)?;
+            let next_naive = next_date.and_time(local_start.time());
+            let next_local = Local
+                .from_local_datetime(&next_naive)
+                .earliest()
+                .or_else(|| Local.from_local_datetime(&next_naive).latest())?;
+            let next_start_at = next_local.timestamp();
+            let next_end_at = end_at.map(|e| next_start_at + (e - *start_at));
+            Some(Schedule::Timed {
+                start_at: next_start_at,
+                end_at: next_end_at,
+            })
+        }
+    }
 }
 
 #[cfg(test)]

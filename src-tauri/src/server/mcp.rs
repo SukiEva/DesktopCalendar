@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::domain::{
-    CreateTodoInput, DomainError, Quadrant, Schedule, SourceType, Todo, TodoKind, UpdateTodoInput,
+    CreateTodoInput, DomainError, Quadrant, RecurrenceRule, Schedule, SourceType, Todo, TodoKind,
+    UpdateTodoInput,
 };
 use crate::server::{check_auth, PushAppState};
 use crate::sync::http_pull::ItemsEnvelope;
@@ -210,6 +211,10 @@ fn tool_definitions() -> Value {
                         "type": "object",
                         "description": "Schedule object: {kind:'none'}, {kind:'all_day', start_date:'YYYY-MM-DD', end_date:'YYYY-MM-DD'}, or {kind:'timed', start_at:'RFC3339 or unix sec', end_at:'RFC3339 or unix sec'}."
                     },
+                    "recurrence": {
+                        "type": ["object", "null"],
+                        "description": "Optional recurrence rule (requires schedule != none): {freq:'daily'|'weekdays'|'weekly'|'monthly'|'yearly', interval?:1, weekdays?:[1..7], until_date?:'YYYY-MM-DD'}."
+                    },
                     "remind_before_minutes": {
                         "type": ["integer", "null"],
                         "enum": [0, 5, 10, 15, 30, 60, null],
@@ -234,6 +239,7 @@ fn tool_definitions() -> Value {
                     "important": { "type": "boolean" },
                     "urgent": { "type": "boolean" },
                     "schedule": { "type": "object" },
+                    "recurrence": { "type": ["object", "null"], "description": "Set recurrence rule object or null to stop repeating." },
                     "remind_before_minutes": { "type": ["integer", "null"], "enum": [0, 5, 10, 15, 30, 60, null] }
                 }
             }
@@ -461,6 +467,7 @@ fn todo_to_json(todo: &Todo) -> Value {
         "important": todo.important,
         "urgent": todo.urgent,
         "schedule": schedule_json,
+        "recurrence": todo.recurrence,
         "remind_before_minutes": todo.remind_before_minutes,
         "completed": todo.completed_at.is_some(),
         "completed_at": todo.completed_at,
@@ -621,6 +628,13 @@ fn handle_create_todo(state: &PushAppState, args: Value) -> Value {
             Err(e) => return tool_err(e),
         },
     };
+    let recurrence = match args.get("recurrence") {
+        None | Some(Value::Null) => None,
+        Some(rv) => match serde_json::from_value::<RecurrenceRule>(rv.clone()) {
+            Ok(r) => Some(r),
+            Err(e) => return tool_err(format!("invalid recurrence: {e}")),
+        },
+    };
     let remind_before_minutes = match args.get("remind_before_minutes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -644,6 +658,7 @@ fn handle_create_todo(state: &PushAppState, args: Value) -> Value {
         important,
         urgent,
         schedule,
+        recurrence,
         remind_before_minutes,
     };
 
@@ -674,6 +689,14 @@ fn handle_update_todo(state: &PushAppState, args: Value) -> Value {
             Err(e) => return tool_err(e),
         },
     };
+    let recurrence = match args.get("recurrence") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(rv) => match serde_json::from_value::<RecurrenceRule>(rv.clone()) {
+            Ok(r) => Some(Some(r)),
+            Err(e) => return tool_err(format!("invalid recurrence: {e}")),
+        },
+    };
     let remind_before_minutes = match args.get("remind_before_minutes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -702,6 +725,7 @@ fn handle_update_todo(state: &PushAppState, args: Value) -> Value {
         important: args.get("important").and_then(Value::as_bool),
         urgent: args.get("urgent").and_then(Value::as_bool),
         schedule,
+        recurrence,
         remind_before_minutes,
     };
 

@@ -383,6 +383,7 @@ mod tests {
             important: Some(true),
             urgent: Some(true),
             schedule: None,
+            recurrence: None,
             remind_before_minutes: Some(Some(30)),
         })
         .unwrap();

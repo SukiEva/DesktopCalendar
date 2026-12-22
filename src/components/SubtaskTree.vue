@@ -6,12 +6,14 @@ import {
   ChevronRight,
   ExternalLink,
   Plus,
+  Repeat,
   Trash2,
   Video,
 } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
+import { formatRecurrenceLabel } from '@/utils/recurrence';
 import { getSubtreeStats } from '@/utils/todoTree';
 import { formatTimeHm, type Todo } from '@/types/domain';
 
@@ -124,6 +126,11 @@ function onDragEnd(e: DragEvent) {
           {{ item.title }}
         </span>
 
+        <Repeat
+          v-if="item.recurrence"
+          class="h-2.5 w-2.5 shrink-0 text-[var(--ink-muted)]"
+          :title="formatRecurrenceLabel(item.recurrence, t)"
+        />
         <span
           v-if="scheduleLabel(item)"
           class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]"

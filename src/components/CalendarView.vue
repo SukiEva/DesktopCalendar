@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, CornerDownRight, ExternalLink, Plus, Video } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, CornerDownRight, ExternalLink, Plus, Repeat, Video } from 'lucide-vue-next';
 import { openExternalUrl } from '@/api/tauri';
 import { currentLocale, t } from '@/i18n';
 import {
@@ -10,6 +10,7 @@ import {
   readDraggedTodoId,
 } from '@/utils/dragState';
 import { getAncestorTitles } from '@/utils/todoTree';
+import { expandRecurringTodosForRange } from '@/utils/recurrence';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -36,6 +37,44 @@ const emit = defineEmits<{
 const cursorDate = ref(new Date());
 const dragOverKey = ref<string | null>(null);
 const todosById = computed(() => new Map(props.todos.map((item) => [item.id, item])));
+
+const visibleRange = computed(() => {
+  if (props.mode === 'day') {
+    const d = formatLocalDate(cursorDate.value);
+    return { startStr: d, endStr: d };
+  }
+  if (props.mode === 'week') {
+    const base = new Date(cursorDate.value);
+    const mondayOffset = (base.getDay() + 6) % 7;
+    const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - mondayOffset);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    return { startStr: formatLocalDate(monday), endStr: formatLocalDate(sunday) };
+  }
+  const y = cursorDate.value.getFullYear();
+  const m = cursorDate.value.getMonth();
+  const firstOfMonth = new Date(y, m, 1);
+  const mondayOffset = (firstOfMonth.getDay() + 6) % 7;
+  const gridStart = new Date(y, m, 1 - mondayOffset);
+  const gridEnd = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + 41);
+  return { startStr: formatLocalDate(gridStart), endStr: formatLocalDate(gridEnd) };
+});
+
+const expandedCalendar = computed(() =>
+  expandRecurringTodosForRange(
+    props.todos,
+    visibleRange.value.startStr,
+    visibleRange.value.endStr,
+  ),
+);
+
+function isProjectedTodo(todo: Todo): boolean {
+  return expandedCalendar.value.projectedSourceMap.has(todo.id);
+}
+
+function openCalendarTodo(todo: Todo) {
+  const source = expandedCalendar.value.projectedSourceMap.get(todo.id) ?? todo;
+  emit('edit', source);
+}
 
 function todoTooltip(todo: Todo, prefix?: string): string {
   const ancestors = getAncestorTitles(todosById.value, todo);
@@ -168,7 +207,7 @@ const monthWeeks = computed(() => {
     const weekStartStr = days[0].dateStr;
     const weekEndStr = days[6].dateStr;
 
-    const multiDayTodos = props.todos
+    const multiDayTodos = expandedCalendar.value.items
       .filter((t) => {
         if (t.schedule.kind !== 'all_day') return false;
         if (t.schedule.start_date === t.schedule.end_date) return false;
@@ -242,7 +281,7 @@ function reservedLanesForColumn(spans: SpanBar[], colIdx: number): number {
 }
 
 function singleDayTodosOnDate(dateStr: string): Todo[] {
-  return props.todos
+  return expandedCalendar.value.items
     .filter((t) => {
       if (t.schedule.kind === 'none') return false;
       if (t.schedule.kind === 'all_day') {
@@ -278,7 +317,7 @@ const weekDays = computed(() => {
 });
 
 function allDayTodosOnDate(dateStr: string): Todo[] {
-  return props.todos.filter(
+  return expandedCalendar.value.items.filter(
     (t) =>
       t.schedule.kind === 'all_day' &&
       dateStr >= t.schedule.start_date &&
@@ -295,7 +334,7 @@ interface PositionedTimedTodo {
 }
 
 function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedTodo[] {
-  const items = props.todos
+  const items = expandedCalendar.value.items
     .filter(
       (t) =>
         t.schedule.kind === 'timed' &&
@@ -673,21 +712,23 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <div
                 v-for="todo in singleDayTodosOnDate(cell.dateStr)"
                 :key="todo.id"
-                draggable="true"
+                :draggable="!isProjectedTodo(todo)"
                 :title="todoTooltip(todo, todo.schedule.kind === 'timed' ? formatTimeHm(todo.schedule.start_at) : undefined)"
                 class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium transition"
-                :class="
+                :class="[
                   todo.completed_at
                     ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                     : todo.kind === 'meeting'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)] hover:opacity-90'
-                      : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90'
-                "
-                @dragstart="onDragStart($event, todo)"
+                      : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90',
+                  isProjectedTodo(todo) ? 'border border-dashed border-current/35 opacity-70' : '',
+                ]"
+                @dragstart="!isProjectedTodo(todo) && onDragStart($event, todo)"
                 @dragend="onDragEnd"
-                @click="emit('edit', todo)"
+                @click="openCalendarTodo(todo)"
               >
                 <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+                <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
                 <Video v-if="todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                 <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
                 <button
@@ -711,7 +752,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             <div
               v-for="bar in week.spans"
               :key="`${week.key}-${bar.todo.id}`"
-              draggable="true"
+              :draggable="!isProjectedTodo(bar.todo)"
               :title="todoTooltip(bar.todo)"
               class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-[10px] font-medium transition"
               :class="[
@@ -720,17 +761,19 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                   : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90',
                 bar.continuesLeft ? 'rounded-l-none' : 'rounded-l-md',
                 bar.continuesRight ? 'rounded-r-none' : 'rounded-r-md',
+                isProjectedTodo(bar.todo) ? 'border border-dashed border-current/35 opacity-70' : '',
               ]"
               :style="{
                 top: `${bar.lane * 20}px`,
                 left: `calc(${(bar.colStart / 7) * 100}% + ${bar.continuesLeft ? 0 : 3}px)`,
                 width: `calc(${(bar.colSpan / 7) * 100}% - ${(bar.continuesLeft ? 0 : 3) + (bar.continuesRight ? 0 : 3)}px)`,
               }"
-              @dragstart="onDragStart($event, bar.todo)"
+              @dragstart="!isProjectedTodo(bar.todo) && onDragStart($event, bar.todo)"
               @dragend="onDragEnd"
-              @click="emit('edit', bar.todo)"
+              @click="openCalendarTodo(bar.todo)"
             >
               <CornerDownRight v-if="bar.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+              <Repeat v-if="bar.todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
               <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
               <button
                 v-if="bar.todo.link"
@@ -793,18 +836,20 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             <div
               v-for="todo in allDayTodosOnDate(day.dateStr)"
               :key="todo.id"
-              draggable="true"
+              :draggable="!isProjectedTodo(todo)"
               :title="todoTooltip(todo)"
               class="flex min-w-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-md px-1 py-0.5 text-[10px] font-medium"
-              :class="
+              :class="[
                 todo.completed_at
                   ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
-                  : 'bg-[var(--sage-soft)] text-[var(--sage-ink)]'
-              "
-              @dragstart="onDragStart($event, todo)"
-              @click="emit('edit', todo)"
+                  : 'bg-[var(--sage-soft)] text-[var(--sage-ink)]',
+                isProjectedTodo(todo) ? 'border border-dashed border-current/35 opacity-70' : '',
+              ]"
+              @dragstart="!isProjectedTodo(todo) && onDragStart($event, todo)"
+              @click="openCalendarTodo(todo)"
             >
               <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+              <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
               <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
               <button
                 v-if="todo.link"
@@ -879,28 +924,30 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="item in timedTodosOnDate(day.dateStr, WEEK_HOUR_HEIGHT)"
               :key="item.todo.id"
               data-todo-block="true"
-              draggable="true"
+              :draggable="!isProjectedTodo(item.todo)"
               :title="todoTooltip(item.todo, item.todo.schedule.kind === 'timed' ? formatTimeHm(item.todo.schedule.start_at) : undefined)"
               class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1 py-0.5 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
-              :class="
+              :class="[
                 item.todo.completed_at
                   ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                   : item.todo.kind === 'meeting'
                     ? 'border-[var(--accent-border)] border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]'
-              "
+                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]',
+                isProjectedTodo(item.todo) ? 'border-dashed opacity-70' : '',
+              ]"
               :style="{
                 top: `${item.topPx + 1}px`,
                 height: `${item.heightPx - 2}px`,
                 left: `calc(${(item.colIndex / item.totalCols) * 100}% + 2px)`,
                 width: `calc(${(1 / item.totalCols) * 100}% - 4px)`,
               }"
-              @dragstart="onDragStart($event, item.todo)"
+              @dragstart="!isProjectedTodo(item.todo) && onDragStart($event, item.todo)"
               @dragend="onDragEnd"
-              @click.stop="emit('edit', item.todo)"
+              @click.stop="openCalendarTodo(item.todo)"
             >
               <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex min-w-0 items-center justify-between gap-0.5 text-[9px] tracking-tighter opacity-85">
                 <span class="flex shrink-0 items-center gap-0.5">
+                  <Repeat v-if="item.todo.recurrence" class="h-2.5 w-2.5 shrink-0" />
                   <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                   <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
                 </span>
@@ -942,18 +989,20 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           <div
             v-for="todo in allDayTodosOnDate(activeDayStr)"
             :key="todo.id"
-            draggable="true"
+            :draggable="!isProjectedTodo(todo)"
             :title="todoTooltip(todo)"
             class="flex max-w-full cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium transition"
-            :class="
+            :class="[
               todo.completed_at
                 ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
-                : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90'
-            "
-            @dragstart="onDragStart($event, todo)"
-            @click="emit('edit', todo)"
+                : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90',
+              isProjectedTodo(todo) ? 'border border-dashed border-current/35 opacity-70' : '',
+            ]"
+            @dragstart="!isProjectedTodo(todo) && onDragStart($event, todo)"
+            @click="openCalendarTodo(todo)"
           >
             <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+            <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
             <span class="truncate">{{ todo.title }}</span>
             <button
               v-if="todo.link"
@@ -1043,29 +1092,31 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               v-for="item in timedTodosOnDate(activeDayStr, DAY_HOUR_HEIGHT)"
               :key="item.todo.id"
               data-todo-block="true"
-              draggable="true"
+              :draggable="!isProjectedTodo(item.todo)"
               :title="todoTooltip(item.todo, timedRangeLabel(item.todo))"
               class="absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded-xl border border-l-[3.5px] px-2.5 py-1.5 shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition hover:shadow-md"
-              :class="
+              :class="[
                 item.todo.completed_at
                   ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                   : item.todo.kind === 'meeting'
                     ? 'border-[var(--accent-border)] border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]'
-              "
+                    : 'border-[var(--sage-border)] border-l-[var(--sage)] bg-[var(--sage-soft)] text-[var(--sage-ink)]',
+                isProjectedTodo(item.todo) ? 'border-dashed opacity-70' : '',
+              ]"
               :style="{
                 top: `${item.topPx + 2}px`,
                 height: `${Math.max(30, item.heightPx - 4)}px`,
                 left: `calc(${(item.colIndex / item.totalCols) * 100}% + 6px)`,
                 width: `calc(${(1 / item.totalCols) * 100}% - 12px)`,
               }"
-              @dragstart="onDragStart($event, item.todo)"
+              @dragstart="!isProjectedTodo(item.todo) && onDragStart($event, item.todo)"
               @dragend="onDragEnd"
-              @click.stop="emit('edit', item.todo)"
+              @click.stop="openCalendarTodo(item.todo)"
             >
               <div class="flex min-w-0 items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
                   <CornerDownRight v-if="item.todo.parent_id" class="h-3 w-3 shrink-0 opacity-70" />
+                  <Repeat v-if="item.todo.recurrence" class="h-3 w-3 shrink-0 opacity-75" />
                   <Video v-if="item.todo.kind === 'meeting'" class="h-3 w-3 shrink-0" />
                   <span class="truncate text-xs font-semibold">{{ item.todo.title }}</span>
                   <span class="shrink-0 rounded bg-black/5 px-1 py-0.5 text-[9px] font-medium opacity-80">
