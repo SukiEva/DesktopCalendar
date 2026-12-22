@@ -574,7 +574,7 @@ function toggleRightCollapse() {
           type="button"
           class="rounded-lg p-1.5 transition"
           :class="
-            windowMode === 'floating'
+            windowMode === 'desktop'
               ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
               : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]'
           "

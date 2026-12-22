@@ -25,7 +25,7 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
             }
             WindowMode::Floating => {
                 window.set_always_on_bottom(false).map_err(|e| e.to_string())?;
-                window.set_always_on_top(true).map_err(|e| e.to_string())?;
+                window.set_always_on_top(false).map_err(|e| e.to_string())?;
             }
         }
         Ok(())

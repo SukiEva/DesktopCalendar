@@ -21,7 +21,7 @@ pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &
     if locale == "en-US" {
         (
             "Show Window",
-            "Toggle Floating / Desktop",
+            "Toggle Pin to Desktop",
             "Settings...",
             "Launch at Login",
             "Quit DesktopCalendar",
@@ -29,7 +29,7 @@ pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &
     } else {
         (
             "显示主窗口",
-            "切换浮起 / 嵌入桌面",
+            "切换钉在桌面 / 普通窗口",
             "设置...",
             "开机自启",
             "退出 桌面日历",

@@ -12,7 +12,8 @@ extern "C" {
 /// kCGDesktopIconWindowLevelKey = 18; +1 places the window directly above Finder icons
 /// and below all normal application windows so clicks and Chinese IME work reliably.
 const K_CG_DESKTOP_ICON_WINDOW_LEVEL_KEY: i32 = 18;
-const K_CG_FLOATING_WINDOW_LEVEL_KEY: i32 = 5;
+/// kCGNormalWindowLevelKey = 4; standard application window level (not always-on-top).
+const K_CG_NORMAL_WINDOW_LEVEL_KEY: i32 = 4;
 
 pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(), String> {
     let ns_ptr = window.ns_window().map_err(|e| e.to_string())?;
@@ -32,8 +33,8 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
                 ns_window.orderBack(None);
             }
             WindowMode::Floating => {
-                let floating_level = CGWindowLevelForKey(K_CG_FLOATING_WINDOW_LEVEL_KEY);
-                ns_window.setLevel(floating_level as isize);
+                let normal_level = CGWindowLevelForKey(K_CG_NORMAL_WINDOW_LEVEL_KEY);
+                ns_window.setLevel(normal_level as isize);
                 ns_window.setCollectionBehavior(
                     NSWindowCollectionBehavior::MoveToActiveSpace
                         | NSWindowCollectionBehavior::IgnoresCycle,
