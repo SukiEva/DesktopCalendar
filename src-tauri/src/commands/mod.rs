@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, MenuItem};
-use tauri::{AppHandle, Emitter, Manager, State, Wry};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, Wry};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
@@ -157,18 +157,108 @@ pub fn toggle_window_mode(app: AppHandle) -> Result<WindowMode, ApiError> {
     toggle_window_mode_internal(&app)
 }
 
+pub fn is_valid_window_pos(x: i32, y: i32) -> bool {
+    x > -25_000 && y > -25_000
+}
+
+pub fn restore_window_bounds(
+    window: &WebviewWindow,
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+) -> Option<(i32, i32)> {
+    let mut w = width.max(420);
+    let mut h = height.max(420);
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+
+    let mut applied_pos: Option<(i32, i32)> = None;
+    if let (Some(rx), Some(ry)) = (x, y) {
+        if is_valid_window_pos(rx, ry) {
+            let mut target_x = rx;
+            let mut target_y = ry;
+            if let Ok(monitors) = window.available_monitors() {
+                let matched = monitors.iter().find(|m| {
+                    let pos = m.position();
+                    let sz = m.size();
+                    target_x >= pos.x - (w as i32 / 2)
+                        && target_x <= pos.x + sz.width as i32 - 80
+                        && target_y >= pos.y - 20
+                        && target_y <= pos.y + sz.height as i32 - 80
+                });
+                if let Some(m) = matched {
+                    let sz = m.size();
+                    w = w.min(sz.width.max(420));
+                    h = h.min(sz.height.max(420));
+                } else if let Ok(Some(primary)) = window.primary_monitor() {
+                    let p = primary.position();
+                    let sz = primary.size();
+                    target_x = p.x + 60;
+                    target_y = p.y + 60;
+                    w = w.min(sz.width.max(420));
+                    h = h.min(sz.height.max(420));
+                }
+            }
+            // Move to target monitor first so mixed-DPI monitors apply the right scale before resizing
+            let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+            applied_pos = Some((target_x, target_y));
+        }
+    }
+    let _ = window.set_size(PhysicalSize::new(w, h));
+    applied_pos
+}
+
 pub fn apply_and_persist_window_mode(
     app: &AppHandle,
     db: &Database,
     mode: WindowMode,
 ) -> Result<WindowMode, ApiError> {
+    let mut settings = db.get_settings().map_err(ApiError::from)?;
+    let prev_mode = settings.window.mode;
+
     if let Some(window) = app.get_webview_window("main") {
+        // Snapshot current desktop-pinned bounds before leaving Desktop mode
+        if prev_mode == WindowMode::Desktop && mode != WindowMode::Desktop {
+            if !window.is_minimized().unwrap_or(false) && !window.is_maximized().unwrap_or(false) {
+                if let Ok(pos) = window.outer_position() {
+                    if is_valid_window_pos(pos.x, pos.y) {
+                        settings.window.desktop_x = Some(pos.x);
+                        settings.window.desktop_y = Some(pos.y);
+                    }
+                }
+                if let Ok(size) = window.outer_size() {
+                    if size.width >= 420 && size.height >= 420 {
+                        settings.window.desktop_width = Some(size.width);
+                        settings.window.desktop_height = Some(size.height);
+                    }
+                }
+            }
+        }
+
+        // When entering Desktop mode, restore the remembered desktop-pinned bounds
+        let mut clamped_desktop_pos: Option<(i32, i32)> = None;
+        if mode == WindowMode::Desktop && prev_mode != WindowMode::Desktop {
+            let target_x = settings.window.desktop_x.or(settings.window.x);
+            let target_y = settings.window.desktop_y.or(settings.window.y);
+            let target_w = settings.window.desktop_width.unwrap_or(settings.window.width);
+            let target_h = settings.window.desktop_height.unwrap_or(settings.window.height);
+            clamped_desktop_pos =
+                restore_window_bounds(&window, target_x, target_y, target_w, target_h);
+        }
+
         platform::apply_window_mode(&window, mode).map_err(|msg| ApiError {
             code: "WINDOW_ERROR".into(),
             message: msg,
         })?;
+
+        // Re-assert clamped position after mode switch on desktop in case OS Spaces shifted it
+        if let Some((tx, ty)) = clamped_desktop_pos {
+            let _ = window.set_position(PhysicalPosition::new(tx, ty));
+        }
     }
-    let mut settings = db.get_settings().map_err(ApiError::from)?;
+
     settings.window.mode = mode;
     db.save_settings(&settings).map_err(ApiError::from)?;
     let _ = app.emit("window:mode_changed", WindowModeChangedPayload { mode });

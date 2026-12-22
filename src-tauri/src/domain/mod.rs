@@ -255,6 +255,14 @@ pub struct WindowSettings {
     pub y: Option<i32>,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub desktop_x: Option<i32>,
+    #[serde(default)]
+    pub desktop_y: Option<i32>,
+    #[serde(default)]
+    pub desktop_width: Option<u32>,
+    #[serde(default)]
+    pub desktop_height: Option<u32>,
     pub opacity: f64,
     pub locked: bool,
     pub split_ratio: f64,
@@ -308,6 +316,10 @@ impl Default for WindowSettings {
             y: None,
             width: 1040,
             height: 680,
+            desktop_x: None,
+            desktop_y: None,
+            desktop_width: None,
+            desktop_height: None,
             opacity: 0.94,
             locked: false,
             split_ratio: 0.46,

@@ -196,6 +196,10 @@ export interface WindowSettings {
   y: number | null;
   width: number;
   height: number;
+  desktop_x?: number | null;
+  desktop_y?: number | null;
+  desktop_width?: number | null;
+  desktop_height?: number | null;
   opacity: number;
   locked: boolean;
   split_ratio: number;

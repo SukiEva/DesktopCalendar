@@ -13,7 +13,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::db::Database;
@@ -79,53 +79,68 @@ pub fn run() {
             app.manage(push_mgr);
 
             if let Some(window) = app.get_webview_window("main") {
-                // Restore saved size & position (clamped to available monitor bounds)
-                let w = settings.window.width.max(420);
-                let h = settings.window.height.max(420);
-                let _ = window.set_size(PhysicalSize::new(w, h));
-                if let (Some(x), Some(y)) = (settings.window.x, settings.window.y) {
-                    let mut target_x = x;
-                    let mut target_y = y;
-                    if let Ok(monitors) = window.available_monitors() {
-                        let visible_on_any = monitors.iter().any(|m| {
-                            let pos = m.position();
-                            let sz = m.size();
-                            target_x >= pos.x - (w as i32 / 2)
-                                && target_x <= pos.x + sz.width as i32 - 80
-                                && target_y >= pos.y
-                                && target_y <= pos.y + sz.height as i32 - 80
-                        });
-                        if !visible_on_any {
-                            if let Ok(Some(primary)) = window.primary_monitor() {
-                                let p = primary.position();
-                                target_x = p.x + 60;
-                                target_y = p.y + 60;
-                            }
-                        }
-                    }
-                    let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
-                }
+                // Restore saved size & position (prefer desktop-pinned bounds when launching in Desktop mode)
+                let (init_x, init_y, init_w, init_h) = match settings.window.mode {
+                    crate::domain::WindowMode::Desktop => (
+                        settings.window.desktop_x.or(settings.window.x),
+                        settings.window.desktop_y.or(settings.window.y),
+                        settings.window.desktop_width.unwrap_or(settings.window.width),
+                        settings.window.desktop_height.unwrap_or(settings.window.height),
+                    ),
+                    crate::domain::WindowMode::Floating => (
+                        settings.window.x,
+                        settings.window.y,
+                        settings.window.width,
+                        settings.window.height,
+                    ),
+                };
+                let clamped_pos =
+                    commands::restore_window_bounds(&window, init_x, init_y, init_w, init_h);
 
                 let _ = platform::apply_window_mode(&window, settings.window.mode);
+                if settings.window.mode == crate::domain::WindowMode::Desktop {
+                    if let Some((tx, ty)) = clamped_pos {
+                        let _ = window.set_position(PhysicalPosition::new(tx, ty));
+                    }
+                }
                 let _ = window.set_resizable(!settings.window.locked);
 
-                // Persist moved/resized bounds automatically
+                // Persist moved/resized bounds automatically (and remember desktop-pinned position separately)
                 let win_handle = app.handle().clone();
+                let tracked_window = window.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Moved(pos) => {
+                        if !commands::is_valid_window_pos(pos.x, pos.y)
+                            || tracked_window.is_minimized().unwrap_or(false)
+                            || tracked_window.is_maximized().unwrap_or(false)
+                        {
+                            return;
+                        }
                         let db = win_handle.state::<Arc<Database>>();
                         if let Ok(mut s) = db.get_settings() {
                             s.window.x = Some(pos.x);
                             s.window.y = Some(pos.y);
+                            if s.window.mode == crate::domain::WindowMode::Desktop {
+                                s.window.desktop_x = Some(pos.x);
+                                s.window.desktop_y = Some(pos.y);
+                            }
                             let _ = db.save_settings(&s);
                         }
                     }
                     WindowEvent::Resized(size) => {
-                        if size.width >= 420 && size.height >= 420 {
+                        if size.width >= 420
+                            && size.height >= 420
+                            && !tracked_window.is_minimized().unwrap_or(false)
+                            && !tracked_window.is_maximized().unwrap_or(false)
+                        {
                             let db = win_handle.state::<Arc<Database>>();
                             if let Ok(mut s) = db.get_settings() {
                                 s.window.width = size.width;
                                 s.window.height = size.height;
+                                if s.window.mode == crate::domain::WindowMode::Desktop {
+                                    s.window.desktop_width = Some(size.width);
+                                    s.window.desktop_height = Some(size.height);
+                                }
                                 let _ = db.save_settings(&s);
                             }
                         }
