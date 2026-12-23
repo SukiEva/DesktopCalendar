@@ -396,6 +396,8 @@ pub fn run() {
             commands::reorder_todos,
             commands::get_settings,
             commands::update_settings,
+            commands::export_backup_json,
+            commands::restore_backup_json,
             commands::apply_sync_rules_to_existing,
             commands::test_ai_connection,
             commands::generate_ai_report,

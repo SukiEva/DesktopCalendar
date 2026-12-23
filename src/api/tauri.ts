@@ -505,6 +505,46 @@ export async function updateSettings(settings: AppSettings): Promise<AppSettings
   return structuredClone(previewSettings);
 }
 
+export interface RestoreBackupReport {
+  sources_restored: number;
+  todos_restored: number;
+}
+
+export async function exportBackupJson(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('export_backup_json');
+  }
+  return JSON.stringify(
+    {
+      version: 1,
+      exported_at: Math.floor(Date.now() / 1000),
+      settings: previewSettings,
+      sources: previewSources,
+      todos: previewTodos,
+    },
+    null,
+    2,
+  );
+}
+
+export async function restoreBackupJson(rawJson: string): Promise<RestoreBackupReport> {
+  if (isTauriRuntime()) {
+    return invoke<RestoreBackupReport>('restore_backup_json', { rawJson });
+  }
+  const parsed = JSON.parse(rawJson) as {
+    settings?: AppSettings;
+    sources?: SourceView[];
+    todos?: Todo[];
+  };
+  if (parsed.settings) previewSettings = structuredClone(parsed.settings);
+  if (Array.isArray(parsed.sources)) previewSources = structuredClone(parsed.sources);
+  if (Array.isArray(parsed.todos)) previewTodos = structuredClone(parsed.todos);
+  return {
+    sources_restored: previewSources.length,
+    todos_restored: previewTodos.length,
+  };
+}
+
 export async function applySyncRulesToExisting(): Promise<ApplySyncRulesReport> {
   if (isTauriRuntime()) {
     return invoke<ApplySyncRulesReport>('apply_sync_rules_to_existing');

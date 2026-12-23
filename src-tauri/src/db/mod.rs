@@ -1068,6 +1068,270 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
     })
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SourceBackupRow {
+    pub id: String,
+    pub name: String,
+    pub source_type: String,
+    pub enabled: bool,
+    pub config_json: serde_json::Value,
+    pub last_sync_at: Option<i64>,
+    pub last_sync_status: Option<String>,
+    pub last_sync_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TodoBackupRow {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub notes: String,
+    pub link: String,
+    pub kind: String,
+    pub important: bool,
+    pub urgent: bool,
+    pub schedule_kind: String,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub recurrence_json: Option<String>,
+    pub remind_before_minutes: Option<i64>,
+    pub reminded_for_start_at: Option<i64>,
+    pub completed_at: Option<i64>,
+    pub auto_completed_for_end_at: Option<i64>,
+    pub source_id: Option<String>,
+    pub external_id: Option<String>,
+    pub sort_order: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BackupSnapshot {
+    pub version: u32,
+    pub exported_at: i64,
+    pub settings: AppSettings,
+    pub sources: Vec<SourceBackupRow>,
+    pub todos: Vec<TodoBackupRow>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RestoreBackupReport {
+    pub sources_restored: usize,
+    pub todos_restored: usize,
+}
+
+impl Database {
+    pub fn export_backup_json(&self) -> Result<String, DomainError> {
+        let settings = self.get_settings()?;
+        let (sources, todos) = self.with_conn(|conn| {
+            let mut s_stmt = conn.prepare(
+                "SELECT id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                 FROM sources
+                 ORDER BY created_at ASC",
+            )?;
+            let sources: Vec<SourceBackupRow> = s_stmt
+                .query_map([], |r| {
+                    let cfg_str: String = r.get(4)?;
+                    let config_json = serde_json::from_str(&cfg_str)
+                        .unwrap_or_else(|_| serde_json::json!({}));
+                    Ok(SourceBackupRow {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        source_type: r.get(2)?,
+                        enabled: r.get::<_, i64>(3)? != 0,
+                        config_json,
+                        last_sync_at: r.get(5)?,
+                        last_sync_status: r.get(6)?,
+                        last_sync_error: r.get(7)?,
+                        created_at: r.get(8)?,
+                        updated_at: r.get(9)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let mut t_stmt = conn.prepare(
+                "SELECT id, parent_id, title, notes, link, kind, important, urgent,
+                        schedule_kind, start_date, end_date, start_at, end_at,
+                        recurrence_json, remind_before_minutes, reminded_for_start_at,
+                        completed_at, auto_completed_for_end_at, source_id, external_id,
+                        sort_order, created_at, updated_at
+                 FROM todos
+                 ORDER BY created_at ASC",
+            )?;
+            let todos: Vec<TodoBackupRow> = t_stmt
+                .query_map([], |r| {
+                    Ok(TodoBackupRow {
+                        id: r.get(0)?,
+                        parent_id: r.get(1)?,
+                        title: r.get(2)?,
+                        notes: r.get(3)?,
+                        link: r.get(4)?,
+                        kind: r.get(5)?,
+                        important: r.get::<_, i64>(6)? != 0,
+                        urgent: r.get::<_, i64>(7)? != 0,
+                        schedule_kind: r.get(8)?,
+                        start_date: r.get(9)?,
+                        end_date: r.get(10)?,
+                        start_at: r.get(11)?,
+                        end_at: r.get(12)?,
+                        recurrence_json: r.get(13)?,
+                        remind_before_minutes: r.get(14)?,
+                        reminded_for_start_at: r.get(15)?,
+                        completed_at: r.get(16)?,
+                        auto_completed_for_end_at: r.get(17)?,
+                        source_id: r.get(18)?,
+                        external_id: r.get(19)?,
+                        sort_order: r.get(20)?,
+                        created_at: r.get(21)?,
+                        updated_at: r.get(22)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            Ok((sources, todos))
+        })?;
+
+        let snapshot = BackupSnapshot {
+            version: 1,
+            exported_at: Utc::now().timestamp(),
+            settings,
+            sources,
+            todos,
+        };
+        Ok(serde_json::to_string_pretty(&snapshot)?)
+    }
+
+    pub fn restore_backup_json(&self, raw_json: &str) -> Result<RestoreBackupReport, DomainError> {
+        let snapshot: BackupSnapshot = serde_json::from_str(raw_json).map_err(|e| {
+            DomainError::Validation(format!("Invalid backup JSON format: {e}"))
+        })?;
+        if snapshot.version != 1 {
+            return Err(DomainError::Validation(format!(
+                "Unsupported backup version: {}",
+                snapshot.version
+            )));
+        }
+        crate::net::validate_proxy_settings(&snapshot.settings.proxy)?;
+        crate::domain::validate_sync_rules(&snapshot.settings.sync_rules)?;
+
+        let sources_count = snapshot.sources.len();
+        let todos_count = snapshot.todos.len();
+
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let restore_res: Result<(), DomainError> = (|| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM todos", [])?;
+            tx.execute("DELETE FROM sources", [])?;
+
+            for s in &snapshot.sources {
+                tx.execute(
+                    "INSERT INTO sources (
+                        id, name, source_type, enabled, config_json,
+                        last_sync_at, last_sync_status, last_sync_error,
+                        created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        s.id,
+                        s.name,
+                        s.source_type,
+                        i64::from(s.enabled),
+                        serde_json::to_string(&s.config_json)?,
+                        s.last_sync_at,
+                        s.last_sync_status,
+                        s.last_sync_error,
+                        s.created_at,
+                        s.updated_at,
+                    ],
+                )?;
+            }
+
+            for t in &snapshot.todos {
+                tx.execute(
+                    "INSERT INTO todos (
+                        id, parent_id, title, notes, link, kind, important, urgent,
+                        schedule_kind, start_date, end_date, start_at, end_at,
+                        recurrence_json, remind_before_minutes, reminded_for_start_at,
+                        completed_at, auto_completed_for_end_at, source_id, external_id,
+                        sort_order, created_at, updated_at
+                     ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                        ?9, ?10, ?11, ?12, ?13,
+                        ?14, ?15, ?16,
+                        ?17, ?18, ?19, ?20,
+                        ?21, ?22, ?23
+                     )",
+                    params![
+                        t.id,
+                        t.parent_id,
+                        t.title,
+                        t.notes,
+                        t.link,
+                        t.kind,
+                        i64::from(t.important),
+                        i64::from(t.urgent),
+                        t.schedule_kind,
+                        t.start_date,
+                        t.end_date,
+                        t.start_at,
+                        t.end_at,
+                        t.recurrence_json,
+                        t.remind_before_minutes,
+                        t.reminded_for_start_at,
+                        t.completed_at,
+                        t.auto_completed_for_end_at,
+                        t.source_id,
+                        t.external_id,
+                        t.sort_order,
+                        t.created_at,
+                        t.updated_at,
+                    ],
+                )?;
+            }
+
+            put_setting_raw(&tx, "window", &serde_json::to_string(&snapshot.settings.window)?)?;
+            put_setting_raw(
+                &tx,
+                "reminders",
+                &serde_json::to_string(&snapshot.settings.reminders)?,
+            )?;
+            put_setting_raw(
+                &tx,
+                "general",
+                &serde_json::to_string(&snapshot.settings.general)?,
+            )?;
+            put_setting_raw(
+                &tx,
+                "local_push",
+                &serde_json::to_string(&snapshot.settings.local_push)?,
+            )?;
+            put_setting_raw(&tx, "proxy", &serde_json::to_string(&snapshot.settings.proxy)?)?;
+            put_setting_raw(
+                &tx,
+                "sync_rules",
+                &serde_json::to_string(&snapshot.settings.sync_rules)?,
+            )?;
+            put_setting_raw(&tx, "ai", &serde_json::to_string(&snapshot.settings.ai)?)?;
+
+            tx.commit()?;
+            Ok(())
+        })();
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        restore_res?;
+
+        Ok(RestoreBackupReport {
+            sources_restored: sources_count,
+            todos_restored: todos_count,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1531,5 +1795,66 @@ mod tests {
         db.toggle_todo_complete(&feb28.id, true).unwrap();
         let active3 = db.list_todos(false).unwrap();
         assert!(!active3.iter().any(|t| t.title == "Monthly Bill"));
+    }
+
+    #[test]
+    fn export_and_restore_backup_roundtrip_preserves_subtasks_and_settings() {
+        let db1 = Database::open_in_memory().unwrap();
+        let mut settings = db1.get_settings().unwrap();
+        settings.ai.base_url = "https://api.example.com/v1".into();
+        settings.ai.model = "gpt-4o-mini".into();
+        db1.save_settings(&settings).unwrap();
+
+        let src = db1
+            .create_source(CreateSourceInput {
+                name: "Work ICS".into(),
+                source_type: SourceType::Ics,
+                enabled: true,
+                config_json: serde_json::json!({ "url": "https://example.com/a.ics" }),
+            })
+            .unwrap();
+        let parent = db1
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Parent Task".into(),
+                notes: "Keep me".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: true,
+                urgent: false,
+                schedule: Schedule::None,
+                recurrence: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        let child = db1
+            .create_todo(CreateTodoInput {
+                parent_id: Some(parent.id.clone()),
+                title: "Child Subtask".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: true,
+                urgent: false,
+                schedule: Schedule::None,
+                recurrence: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+
+        let json = db1.export_backup_json().unwrap();
+
+        let db2 = Database::open_in_memory().unwrap();
+        let report = db2.restore_backup_json(&json).unwrap();
+        assert_eq!(report.sources_restored, 1);
+        assert_eq!(report.todos_restored, 2);
+
+        let restored_settings = db2.get_settings().unwrap();
+        assert_eq!(restored_settings.ai.model, "gpt-4o-mini");
+        let restored_sources = db2.list_sources().unwrap();
+        assert_eq!(restored_sources[0].id, src.id);
+        let restored_todos = db2.list_todos(true).unwrap();
+        let restored_child = restored_todos.iter().find(|t| t.id == child.id).unwrap();
+        assert_eq!(restored_child.parent_id.as_deref(), Some(parent.id.as_str()));
     }
 }

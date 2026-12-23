@@ -62,6 +62,7 @@ import {
   checkForUpdates,
   createSource,
   deleteSource,
+  exportBackupJson,
   getPlatformCapabilities,
   getPluginSourceLogs,
   getSettings,
@@ -73,6 +74,7 @@ import {
   onSettingsChanged,
   openExternalUrl,
   regeneratePushToken,
+  restoreBackupJson,
   sendTestNotification,
   testAiConnection,
   triggerSourceSync,
@@ -527,6 +529,67 @@ watch(
 );
 
 const testingAi = ref(false);
+const backupInputRef = ref<HTMLInputElement | null>(null);
+const exportingBackup = ref(false);
+const restoringBackup = ref(false);
+
+async function handleExportBackup() {
+  if (exportingBackup.value) return;
+  exportingBackup.value = true;
+  try {
+    const json = await exportBackupJson();
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `desktop-calendar-backup-${dateStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(t('settings.backupExported'));
+  } catch (err) {
+    showToast(t('settings.backupError', { err: String(err) }));
+  } finally {
+    exportingBackup.value = false;
+  }
+}
+
+function triggerRestoreBackupPicker() {
+  backupInputRef.value?.click();
+}
+
+async function handleRestoreBackupSelected(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || restoringBackup.value) return;
+  if (!window.confirm(t('settings.backupRestoreConfirm'))) return;
+
+  restoringBackup.value = true;
+  try {
+    const text = await file.text();
+    const report = await restoreBackupJson(text);
+    await loadAll();
+    emit('synced');
+    showToast(
+      t('settings.backupRestored', {
+        todos: report.todos_restored,
+        sources: report.sources_restored,
+      }),
+    );
+  } catch (err) {
+    const msg =
+      typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message: unknown }).message)
+        : String(err);
+    showToast(t('settings.backupError', { err: msg }));
+  } finally {
+    restoringBackup.value = false;
+  }
+}
 
 async function handleSaveAiSettings() {
   if (!settings.value) return;
@@ -1547,6 +1610,47 @@ async function handleCheckUpdates() {
                       />
                     </label>
                   </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Data Backup & Restore -->
+            <section class="space-y-2">
+              <div class="flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                <span>{{ t('settings.backupTitle') }}</span>
+                <InfoTooltip :text="t('settings.backupTip')" />
+              </div>
+              <div class="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-3">
+                <div class="min-w-0">
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.backupHeading') }}</div>
+                  <div class="text-[11px] text-[var(--ink-muted)]">{{ t('settings.backupSub') }}</div>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <input
+                    ref="backupInputRef"
+                    type="file"
+                    accept=".json,application/json"
+                    class="hidden"
+                    @change="handleRestoreBackupSelected"
+                  />
+                  <button
+                    type="button"
+                    :disabled="exportingBackup"
+                    class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-strong)] transition hover:bg-[var(--recessed)] disabled:opacity-50"
+                    @click="handleExportBackup"
+                  >
+                    <Download class="h-3.5 w-3.5" />
+                    <span>{{ t('settings.backupExportBtn') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="restoringBackup"
+                    class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
+                    @click="triggerRestoreBackupPicker"
+                  >
+                    <Upload class="h-3.5 w-3.5" />
+                    <span>{{ t('settings.backupRestoreBtn') }}</span>
+                  </button>
                 </div>
               </div>
             </section>

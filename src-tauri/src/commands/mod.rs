@@ -672,6 +672,29 @@ pub async fn generate_ai_report(
 }
 
 #[tauri::command]
+pub fn export_backup_json(db: State<'_, Arc<Database>>) -> Result<String, ApiError> {
+    db.export_backup_json().map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn restore_backup_json(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    push_mgr: State<'_, LocalPushServerManager>,
+    raw_json: String,
+) -> Result<crate::db::RestoreBackupReport, ApiError> {
+    let report = db.restore_backup_json(&raw_json).map_err(ApiError::from)?;
+    if let Ok(settings) = db.get_settings() {
+        push_mgr.reconfigure(app.clone(), &settings.local_push);
+        register_toggle_shortcut(&app, &settings.general.global_shortcut);
+        sync_tray_menu_state(&app, &settings);
+    }
+    let _ = app.emit("todos:changed", serde_json::json!({ "reason": "restore_backup" }));
+    let _ = app.emit("settings:changed", ());
+    Ok(report)
+}
+
+#[tauri::command]
 pub fn apply_sync_rules_to_existing(
     app: AppHandle,
     db: State<'_, Arc<Database>>,
