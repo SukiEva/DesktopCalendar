@@ -105,6 +105,13 @@ const selectingSlot = ref<{
   currentMin: number;
 } | null>(null);
 
+// Drag bottom edge to resize timed block duration (15-min snap)
+const resizingBlock = ref<{
+  todoId: string;
+  startAt: number;
+  endMin: number;
+} | null>(null);
+
 const WEEKDAYS = computed(() => [
   t('calendar.w0'),
   t('calendar.w1'),
@@ -121,14 +128,56 @@ function getNowMinutes(): number {
   return d.getHours() * 60 + d.getMinutes();
 }
 
+function handleCalendarKeydown(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  // Ignore when any modal overlay is open
+  if (document.querySelector('[data-settings-dialog], .fixed.inset-0.z-50')) {
+    return;
+  }
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    stepPeriod(-1);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    stepPeriod(1);
+  } else if (e.key === 't' || e.key === 'T') {
+    e.preventDefault();
+    goToday();
+  } else if (e.key === '1' || e.key === 'm' || e.key === 'M') {
+    e.preventDefault();
+    emit('update:mode', 'month');
+  } else if (e.key === '2' || e.key === 'w' || e.key === 'W') {
+    e.preventDefault();
+    emit('update:mode', 'week');
+  } else if (e.key === '3') {
+    e.preventDefault();
+    emit('update:mode', 'three_day');
+  } else if (e.key === '4' || e.key === 'd' || e.key === 'D') {
+    e.preventDefault();
+    emit('update:mode', 'day');
+  }
+}
+
 onMounted(() => {
   nowTimer = window.setInterval(() => {
     nowMinutes.value = getNowMinutes();
   }, 60_000);
+  window.addEventListener('keydown', handleCalendarKeydown);
 });
 
 onUnmounted(() => {
   if (nowTimer !== null) window.clearInterval(nowTimer);
+  window.removeEventListener('keydown', handleCalendarKeydown);
 });
 
 watch(
@@ -358,6 +407,78 @@ const multiDays = computed(() => {
   });
 });
 
+const multiDaySpans = computed(() => {
+  const days = multiDays.value;
+  if (days.length === 0) return { spans: [] as SpanBar[], laneCount: 0 };
+  const rangeStart = days[0].dateStr;
+  const rangeEnd = days[days.length - 1].dateStr;
+
+  const multiDayTodos = expandedCalendar.value.items
+    .filter((item) => {
+      if (item.schedule.kind !== 'all_day') return false;
+      if (item.schedule.start_date === item.schedule.end_date) return false;
+      return item.schedule.end_date >= rangeStart && item.schedule.start_date <= rangeEnd;
+    })
+    .sort((a, b) => {
+      const sa = a.schedule.kind === 'all_day' ? a.schedule.start_date : '';
+      const sb = b.schedule.kind === 'all_day' ? b.schedule.start_date : '';
+      if (sa !== sb) return sa.localeCompare(sb);
+      const ea = a.schedule.kind === 'all_day' ? a.schedule.end_date : '';
+      const eb = b.schedule.kind === 'all_day' ? b.schedule.end_date : '';
+      return eb.localeCompare(ea);
+    });
+
+  const laneOccupied: boolean[][] = [];
+  const spans: SpanBar[] = [];
+  for (const todo of multiDayTodos) {
+    if (todo.schedule.kind !== 'all_day') continue;
+    const startDate = todo.schedule.start_date;
+    const endDate = todo.schedule.end_date;
+    const colStart =
+      startDate <= rangeStart ? 0 : days.findIndex((c) => c.dateStr === startDate);
+    const colEnd =
+      endDate >= rangeEnd ? days.length - 1 : days.findIndex((c) => c.dateStr === endDate);
+    if (colStart < 0 || colEnd < colStart) continue;
+
+    let lane = 0;
+    while (true) {
+      if (!laneOccupied[lane]) laneOccupied[lane] = Array(days.length).fill(false);
+      let fits = true;
+      for (let c = colStart; c <= colEnd; c++) {
+        if (laneOccupied[lane][c]) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) {
+        for (let c = colStart; c <= colEnd; c++) laneOccupied[lane][c] = true;
+        break;
+      }
+      lane++;
+    }
+
+    spans.push({
+      todo,
+      colStart,
+      colSpan: colEnd - colStart + 1,
+      lane,
+      continuesLeft: startDate < rangeStart,
+      continuesRight: endDate > rangeEnd,
+    });
+  }
+
+  return { spans, laneCount: laneOccupied.length };
+});
+
+function singleDayAllDayTodosOnDate(dateStr: string): Todo[] {
+  return expandedCalendar.value.items.filter(
+    (t) =>
+      t.schedule.kind === 'all_day' &&
+      t.schedule.start_date === t.schedule.end_date &&
+      t.schedule.start_date === dateStr,
+  );
+}
+
 function allDayTodosOnDate(dateStr: string): Todo[] {
   return expandedCalendar.value.items.filter(
     (t) =>
@@ -393,8 +514,12 @@ function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedT
     const startDt = new Date(s.start_at * 1000);
     const startMin = startDt.getHours() * 60 + startDt.getMinutes();
     const durationMin =
-      s.end_at !== null ? Math.max(25, Math.round((s.end_at - s.start_at) / 60)) : 30;
-    const endMin = Math.min(24 * 60, startMin + durationMin);
+      s.end_at !== null ? Math.max(15, Math.round((s.end_at - s.start_at) / 60)) : 30;
+    const defaultEndMin = Math.min(24 * 60, startMin + durationMin);
+    const endMin =
+      resizingBlock.value && resizingBlock.value.todoId === todo.id
+        ? resizingBlock.value.endMin
+        : defaultEndMin;
     return { todo, startMin, endMin };
   });
 
@@ -443,9 +568,66 @@ function formatMinHm(mins: number): string {
 function timedRangeLabel(todo: Todo): string {
   if (todo.schedule.kind !== 'timed') return '';
   const start = formatTimeHm(todo.schedule.start_at);
+  if (resizingBlock.value && resizingBlock.value.todoId === todo.id) {
+    return `${start} – ${formatMinHm(resizingBlock.value.endMin)}`;
+  }
   return todo.schedule.end_at !== null
     ? `${start} – ${formatTimeHm(todo.schedule.end_at)}`
     : start;
+}
+
+function startResizeBlock(e: MouseEvent, todo: Todo, hourHeight: number) {
+  if (todo.schedule.kind !== 'timed' || isProjectedTodo(todo)) return;
+  e.stopPropagation();
+  e.preventDefault();
+
+  const startAt = todo.schedule.start_at;
+  const originalEndAt = todo.schedule.end_at;
+  const startDt = new Date(startAt * 1000);
+  const startMin = startDt.getHours() * 60 + startDt.getMinutes();
+  const initialDurMin =
+    todo.schedule.end_at !== null
+      ? Math.max(15, Math.round((todo.schedule.end_at - startAt) / 60))
+      : 30;
+  const initialEndMin = Math.min(24 * 60, startMin + initialDurMin);
+  const startY = e.clientY;
+
+  resizingBlock.value = { todoId: todo.id, startAt, endMin: initialEndMin };
+
+  const onMove = (moveEvt: MouseEvent) => {
+    if (!resizingBlock.value) return;
+    const deltaMin = ((moveEvt.clientY - startY) / hourHeight) * 60;
+    const snappedEnd = Math.round((initialEndMin + deltaMin) / 15) * 15;
+    resizingBlock.value.endMin = Math.max(startMin + 15, Math.min(24 * 60, snappedEnd));
+  };
+
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    const active = resizingBlock.value;
+    resizingBlock.value = null;
+    if (!active) return;
+
+    const dayStart = new Date(
+      startDt.getFullYear(),
+      startDt.getMonth(),
+      startDt.getDate(),
+      0,
+      0,
+      0,
+    );
+    const nextEndAt = Math.floor(dayStart.getTime() / 1000) + active.endMin * 60;
+    if (nextEndAt !== originalEndAt) {
+      emit('reschedule', todo.id, {
+        kind: 'timed',
+        start_at: startAt,
+        end_at: nextEndAt,
+      });
+    }
+  };
+
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
 }
 
 function startSlotSelect(e: MouseEvent, dateStr: string, hourHeight: number) {
@@ -852,7 +1034,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
     >
       <div
-        class="grid shrink-0 border-b border-[var(--border)] bg-[var(--surface-muted)]"
+        class="relative grid shrink-0 border-b border-[var(--border)] bg-[var(--surface-muted)]"
         :class="
           mode === 'three_day'
             ? 'grid-cols-[46px_repeat(3,minmax(0,1fr))]'
@@ -863,7 +1045,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           {{ t('calendar.allDay') }}
         </div>
         <div
-          v-for="day in multiDays"
+          v-for="(day, colIdx) in multiDays"
           :key="day.dateStr"
           class="group flex min-w-0 flex-col overflow-hidden border-r border-[var(--border)] p-1 last:border-r-0"
           :class="[
@@ -895,9 +1077,16 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             </button>
           </div>
 
+          <!-- Reserve vertical space for continuous multi-day spanning bars -->
+          <div
+            v-if="reservedLanesForColumn(multiDaySpans.spans, colIdx) > 0"
+            class="shrink-0"
+            :style="{ height: `${reservedLanesForColumn(multiDaySpans.spans, colIdx) * 20}px` }"
+          />
+
           <div class="no-scrollbar max-h-14 space-y-0.5 overflow-x-hidden overflow-y-auto">
             <div
-              v-for="todo in allDayTodosOnDate(day.dateStr)"
+              v-for="todo in singleDayAllDayTodosOnDate(day.dateStr)"
               :key="todo.id"
               :draggable="!isProjectedTodo(todo)"
               :title="todoTooltip(todo)"
@@ -925,6 +1114,49 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 <ExternalLink class="h-2.5 w-2.5" />
               </button>
             </div>
+          </div>
+        </div>
+
+        <!-- Continuous Multi-Day Spanning Bars Overlay for Week & 3-Day -->
+        <div
+          v-if="multiDaySpans.spans.length > 0"
+          class="pointer-events-none absolute top-[35px] right-0 left-[46px] z-10"
+        >
+          <div
+            v-for="bar in multiDaySpans.spans"
+            :key="`md-${bar.todo.id}`"
+            :draggable="!isProjectedTodo(bar.todo)"
+            :title="todoTooltip(bar.todo)"
+            class="pointer-events-auto absolute flex h-[18px] cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-[10px] font-medium transition"
+            :class="[
+              bar.todo.completed_at
+                ? 'bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
+                : 'bg-[var(--sage-soft)] text-[var(--sage-ink)] hover:opacity-90',
+              bar.continuesLeft ? 'rounded-l-none' : 'rounded-l-md',
+              bar.continuesRight ? 'rounded-r-none' : 'rounded-r-md',
+              isProjectedTodo(bar.todo) ? 'border border-dashed border-current/35 opacity-70' : '',
+            ]"
+            :style="{
+              top: `${bar.lane * 20}px`,
+              left: `calc(${(bar.colStart / multiDays.length) * 100}% + ${bar.continuesLeft ? 0 : 3}px)`,
+              width: `calc(${(bar.colSpan / multiDays.length) * 100}% - ${(bar.continuesLeft ? 0 : 3) + (bar.continuesRight ? 0 : 3)}px)`,
+            }"
+            @dragstart="!isProjectedTodo(bar.todo) && onDragStart($event, bar.todo)"
+            @dragend="onDragEnd"
+            @click="openCalendarTodo(bar.todo)"
+          >
+            <CornerDownRight v-if="bar.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
+            <Repeat v-if="bar.todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
+            <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
+            <button
+              v-if="bar.todo.link"
+              type="button"
+              class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
+              :title="t('quadrant.openLink', { url: bar.todo.link })"
+              @click.stop="openExternalUrl(bar.todo.link)"
+            >
+              <ExternalLink class="h-2.5 w-2.5" />
+            </button>
           </div>
         </div>
       </div>
@@ -1036,6 +1268,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <div class="flex items-center gap-0.5 truncate font-semibold">
                 <CornerDownRight v-if="item.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
                 <span class="truncate">{{ item.todo.title }}</span>
+              </div>
+              <div
+                v-if="!isProjectedTodo(item.todo)"
+                class="group/resize absolute inset-x-0 bottom-0 flex h-2 cursor-ns-resize items-end justify-center pb-0.5"
+                @mousedown.left.stop="startResizeBlock($event, item.todo, WEEK_HOUR_HEIGHT)"
+                @click.stop
+              >
+                <span class="h-0.5 w-5 rounded-full bg-current opacity-0 transition group-hover/resize:opacity-60" />
               </div>
             </div>
           </div>
@@ -1215,6 +1455,14 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               >
                 {{ item.todo.notes }}
               </p>
+              <div
+                v-if="!isProjectedTodo(item.todo)"
+                class="group/resize absolute inset-x-0 bottom-0 flex h-2.5 cursor-ns-resize items-end justify-center pb-0.5"
+                @mousedown.left.stop="startResizeBlock($event, item.todo, DAY_HOUR_HEIGHT)"
+                @click.stop
+              >
+                <span class="h-0.5 w-8 rounded-full bg-current opacity-0 transition group-hover/resize:opacity-60" />
+              </div>
             </div>
           </div>
         </div>
