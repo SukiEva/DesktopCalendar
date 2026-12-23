@@ -15,12 +15,11 @@ import {
   deriveQuadrant,
   formatLocalDate,
   formatTimeHm,
+  type CalendarMode,
   type CreateTodoInput,
   type Schedule,
   type Todo,
 } from '@/types/domain';
-
-type CalendarMode = 'month' | 'week' | 'day';
 
 const props = defineProps<{
   todos: Todo[];
@@ -42,6 +41,15 @@ const visibleRange = computed(() => {
   if (props.mode === 'day') {
     const d = formatLocalDate(cursorDate.value);
     return { startStr: d, endStr: d };
+  }
+  if (props.mode === 'three_day') {
+    const start = new Date(
+      cursorDate.value.getFullYear(),
+      cursorDate.value.getMonth(),
+      cursorDate.value.getDate(),
+    );
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 2);
+    return { startStr: formatLocalDate(start), endStr: formatLocalDate(end) };
   }
   if (props.mode === 'week') {
     const base = new Date(cursorDate.value);
@@ -126,7 +134,7 @@ onUnmounted(() => {
 watch(
   () => props.mode,
   async (m) => {
-    if (m === 'week' || m === 'day') {
+    if (m === 'week' || m === 'three_day' || m === 'day') {
       await nextTick();
       if (timelineRef.value) {
         const hourHeight = m === 'day' ? DAY_HOUR_HEIGHT : WEEK_HOUR_HEIGHT;
@@ -150,6 +158,21 @@ const headerTitle = computed(() => {
         year: 'numeric',
       });
     }
+    if (props.mode === 'three_day') {
+      const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 2);
+      if (d.getMonth() === end.getMonth() && d.getFullYear() === end.getFullYear()) {
+        const month = d.toLocaleDateString('en-US', { month: 'short' });
+        return `${month} ${d.getDate()} – ${end.getDate()}, ${d.getFullYear()}`;
+      }
+      if (d.getFullYear() === end.getFullYear()) {
+        const s = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const e = end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return `${s} – ${e}, ${end.getFullYear()}`;
+      }
+      const s = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      const e = end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      return `${s} – ${e}`;
+    }
     return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   }
   const y = d.getFullYear();
@@ -157,6 +180,18 @@ const headerTitle = computed(() => {
   if (props.mode === 'day') {
     const weekday = WEEKDAYS.value[(d.getDay() + 6) % 7];
     return `${y} 年 ${m} 月 ${d.getDate()} 日 · 周${weekday}`;
+  }
+  if (props.mode === 'three_day') {
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 2);
+    const ey = end.getFullYear();
+    const em = end.getMonth() + 1;
+    if (y === ey && m === em) {
+      return `${y} 年 ${m} 月 ${d.getDate()} – ${end.getDate()} 日`;
+    }
+    if (y === ey) {
+      return `${y} 年 ${m} 月 ${d.getDate()} 日 – ${em} 月 ${end.getDate()} 日`;
+    }
+    return `${y} 年 ${m} 月 ${d.getDate()} 日 – ${ey} 年 ${em} 月 ${end.getDate()} 日`;
   }
   return `${y} 年 ${m} 月`;
 });
@@ -299,18 +334,25 @@ function singleDayTodosOnDate(dateStr: string): Todo[] {
     });
 }
 
-// --- Week & Day View Timelines ---
-const weekDays = computed(() => {
+// --- Multi-day (Week / 3-Day) & Day View Timelines ---
+const multiDays = computed(() => {
   const base = new Date(cursorDate.value);
-  const mondayOffset = (base.getDay() + 6) % 7;
-  const monday = new Date(base);
-  monday.setDate(base.getDate() - mondayOffset);
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
+  let start: Date;
+  let count: number;
+  if (props.mode === 'three_day') {
+    start = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+    count = 3;
+  } else {
+    const mondayOffset = (base.getDay() + 6) % 7;
+    start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - mondayOffset);
+    count = 7;
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const weekdayIdx = (d.getDay() + 6) % 7;
     return {
       dateStr: formatLocalDate(d),
-      weekday: `${t('calendar.weekPrefix')}${WEEKDAYS.value[i]}`,
+      weekday: `${t('calendar.weekPrefix')}${WEEKDAYS.value[weekdayIdx]}`,
       dayNum: `${d.getMonth() + 1}/${d.getDate()}`,
     };
   });
@@ -455,6 +497,8 @@ function stepPeriod(delta: number) {
     next.setMonth(next.getMonth() + delta);
   } else if (props.mode === 'week') {
     next.setDate(next.getDate() + delta * 7);
+  } else if (props.mode === 'three_day') {
+    next.setDate(next.getDate() + delta * 3);
   } else {
     next.setDate(next.getDate() + delta);
   }
@@ -603,6 +647,18 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             @click="emit('update:mode', 'week')"
           >
             {{ t('calendar.week') }}
+          </button>
+          <button
+            type="button"
+            class="rounded-lg px-2.5 py-0.5 font-medium transition"
+            :class="
+              mode === 'three_day'
+                ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            "
+            @click="emit('update:mode', 'three_day')"
+          >
+            {{ t('calendar.threeDay') }}
           </button>
           <button
             type="button"
@@ -790,17 +846,24 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       </div>
     </div>
 
-    <!-- Week View -->
+    <!-- Multi-day View (Week & 3-Day) -->
     <div
-      v-else-if="mode === 'week'"
+      v-else-if="mode === 'week' || mode === 'three_day'"
       class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
     >
-      <div class="grid shrink-0 grid-cols-[46px_repeat(7,minmax(0,1fr))] border-b border-[var(--border)] bg-[var(--surface-muted)]">
+      <div
+        class="grid shrink-0 border-b border-[var(--border)] bg-[var(--surface-muted)]"
+        :class="
+          mode === 'three_day'
+            ? 'grid-cols-[46px_repeat(3,minmax(0,1fr))]'
+            : 'grid-cols-[46px_repeat(7,minmax(0,1fr))]'
+        "
+      >
         <div class="flex items-center justify-center border-r border-[var(--border)] text-[10px] font-medium text-[var(--ink-muted)]">
           {{ t('calendar.allDay') }}
         </div>
         <div
-          v-for="day in weekDays"
+          v-for="day in multiDays"
           :key="day.dateStr"
           class="group flex min-w-0 flex-col overflow-hidden border-r border-[var(--border)] p-1 last:border-r-0"
           :class="[
@@ -867,7 +930,12 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
 
       <div ref="timelineRef" class="min-h-0 flex-1 overflow-y-auto">
         <div
-          class="relative grid grid-cols-[46px_repeat(7,minmax(0,1fr))]"
+          class="relative grid"
+          :class="
+            mode === 'three_day'
+              ? 'grid-cols-[46px_repeat(3,minmax(0,1fr))]'
+              : 'grid-cols-[46px_repeat(7,minmax(0,1fr))]'
+          "
           :style="{ height: `${24 * WEEK_HOUR_HEIGHT}px` }"
         >
           <div class="relative border-r border-[var(--border)] bg-[var(--surface-muted)]/60">
@@ -882,7 +950,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           </div>
 
           <div
-            v-for="day in weekDays"
+            v-for="day in multiDays"
             :key="day.dateStr"
             class="relative border-r border-[var(--border-grid)] last:border-r-0"
             :class="day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : ''"
@@ -926,8 +994,9 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               data-todo-block="true"
               :draggable="!isProjectedTodo(item.todo)"
               :title="todoTooltip(item.todo, item.todo.schedule.kind === 'timed' ? formatTimeHm(item.todo.schedule.start_at) : undefined)"
-              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] px-1 py-0.5 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
+              class="absolute z-10 cursor-pointer overflow-hidden rounded-lg border border-l-[3px] py-0.5 text-[10px] leading-tight shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition"
               :class="[
+                mode === 'three_day' ? 'px-1.5' : 'px-1',
                 item.todo.completed_at
                   ? 'border-[var(--border)] border-l-[var(--ink-faint)] bg-[var(--recessed)] text-[var(--ink-muted)] line-through'
                   : item.todo.kind === 'meeting'
@@ -946,10 +1015,12 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               @click.stop="openCalendarTodo(item.todo)"
             >
               <div v-if="item.todo.schedule.kind === 'timed'" class="tabular-nums flex min-w-0 items-center justify-between gap-0.5 text-[9px] tracking-tighter opacity-85">
-                <span class="flex shrink-0 items-center gap-0.5">
+                <span class="flex min-w-0 items-center gap-0.5 truncate">
                   <Repeat v-if="item.todo.recurrence" class="h-2.5 w-2.5 shrink-0" />
                   <Video v-if="item.todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
-                  <span>{{ formatTimeHm(item.todo.schedule.start_at) }}</span>
+                  <span class="truncate">
+                    {{ mode === 'three_day' ? timedRangeLabel(item.todo) : formatTimeHm(item.todo.schedule.start_at) }}
+                  </span>
                 </span>
                 <button
                   v-if="item.todo.link"

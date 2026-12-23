@@ -63,6 +63,7 @@ import {
 import { currentLocale, setAppLocale, t } from '@/i18n';
 import {
   quadrantFlags,
+  type CalendarMode,
   sourceShowsInTodos,
   type CreateTodoInput,
   type FontFamilyId,
@@ -88,7 +89,7 @@ const refreshing = ref(false);
 const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
-const calendarMode = ref<'month' | 'week' | 'day'>('month');
+const calendarMode = ref<CalendarMode>('month');
 const windowMode = ref<WindowMode>('desktop');
 const activeReminders = ref<ReminderNotificationPayload[]>([]);
 let unlistenReminder: (() => void) | null = null;
@@ -439,7 +440,7 @@ function selectLeftTab(tab: 'quadrant' | 'list') {
   void saveWindowLayout({ left_tab: tab, left_collapsed: false });
 }
 
-function selectCalendarMode(mode: 'month' | 'week' | 'day') {
+function selectCalendarMode(mode: CalendarMode) {
   calendarMode.value = mode;
   void saveWindowLayout({ calendar_view: mode });
 }

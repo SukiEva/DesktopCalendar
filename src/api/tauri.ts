@@ -4,6 +4,7 @@ import { computeNextSchedule } from '@/utils/recurrence';
 import {
   formatLocalDate,
   type AppSettings,
+  type CalendarMode,
   type CreateTodoInput,
   type FontFamilyId,
   type Locale,
@@ -469,7 +470,7 @@ export interface WindowLayoutPatch {
   left_collapsed?: boolean;
   right_collapsed?: boolean;
   left_tab?: 'quadrant' | 'list';
-  calendar_view?: 'month' | 'week' | 'day';
+  calendar_view?: CalendarMode;
   theme_mode?: ThemeMode;
   light_theme?: string;
   dark_theme?: string;

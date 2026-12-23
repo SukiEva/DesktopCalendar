@@ -190,6 +190,8 @@ export interface SourceView {
   last_sync_error: string | null;
 }
 
+export type CalendarMode = 'month' | 'week' | 'three_day' | 'day';
+
 export interface WindowSettings {
   mode: WindowMode;
   x: number | null;
@@ -206,7 +208,7 @@ export interface WindowSettings {
   left_collapsed: boolean;
   right_collapsed: boolean;
   left_tab: 'quadrant' | 'list';
-  calendar_view: 'month' | 'week' | 'day';
+  calendar_view: CalendarMode;
   theme_mode: ThemeMode;
   light_theme: string;
   dark_theme: string;
