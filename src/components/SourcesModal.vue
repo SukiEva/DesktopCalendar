@@ -58,6 +58,7 @@ import {
   GITHUB_ISSUES_URL,
   GITHUB_RELEASES_URL,
   GITHUB_REPO_URL,
+  applySyncRulesToExisting,
   checkForUpdates,
   createSource,
   deleteSource,
@@ -88,9 +89,15 @@ import {
   type PluginLogEntry,
   type PluginManifest,
   type PluginSummary,
+  type Quadrant,
   type RemindMinutes,
   type SourceType,
   type SourceView,
+  type SyncRule,
+  type SyncRuleField,
+  type SyncRuleKindFilter,
+  type SyncRuleMatchMode,
+  type SyncRuleRemindAction,
   type SystemFont,
   type ThemeMode,
 } from '@/types/domain';
@@ -515,6 +522,180 @@ watch(
 );
 
 const testingNotification = ref(false);
+const applyingSyncRules = ref(false);
+const showRuleForm = ref(false);
+const editingRuleId = ref<string | null>(null);
+const ruleName = ref('');
+const ruleSourceId = ref<string>('');
+const ruleKindFilter = ref<SyncRuleKindFilter>('all');
+const ruleMatchField = ref<SyncRuleField>('title');
+const ruleMatchMode = ref<SyncRuleMatchMode>('contains');
+const rulePattern = ref('');
+const ruleQuadrant = ref<'' | Quadrant>('Q1');
+const ruleRemindValue = ref<string>('default');
+
+function resetRuleForm() {
+  editingRuleId.value = null;
+  ruleName.value = '';
+  ruleSourceId.value = '';
+  ruleKindFilter.value = 'all';
+  ruleMatchField.value = 'title';
+  ruleMatchMode.value = 'contains';
+  rulePattern.value = '';
+  ruleQuadrant.value = 'Q1';
+  ruleRemindValue.value = 'default';
+}
+
+function openAddRuleForm() {
+  resetRuleForm();
+  showRuleForm.value = true;
+}
+
+function openEditRuleForm(rule: SyncRule) {
+  editingRuleId.value = rule.id;
+  ruleName.value = rule.name;
+  ruleSourceId.value = rule.source_id ?? '';
+  ruleKindFilter.value = rule.kind_filter;
+  ruleMatchField.value = rule.match_field;
+  ruleMatchMode.value = rule.match_mode;
+  rulePattern.value = rule.pattern;
+  ruleQuadrant.value = rule.quadrant ?? '';
+  if (rule.remind_action.mode === 'default') {
+    ruleRemindValue.value = 'default';
+  } else if (rule.remind_action.mode === 'none') {
+    ruleRemindValue.value = 'none';
+  } else {
+    ruleRemindValue.value = String(rule.remind_action.minutes);
+  }
+  showRuleForm.value = true;
+}
+
+function parseRuleRemindValue(val: string): SyncRuleRemindAction {
+  if (val === 'default') return { mode: 'default' };
+  if (val === 'none') return { mode: 'none' };
+  return { mode: 'minutes', minutes: Number(val) as RemindMinutes };
+}
+
+async function saveSyncRuleForm() {
+  if (!settings.value) return;
+  const pattern = rulePattern.value.trim();
+  if (!pattern) {
+    showToast(t('settings.syncRulesPatternRequired'));
+    return;
+  }
+  const remindAction = parseRuleRemindValue(ruleRemindValue.value);
+  if (!ruleQuadrant.value && remindAction.mode === 'default') {
+    showToast(t('settings.syncRulesActionRequired'));
+    return;
+  }
+
+  const nextRules = [...(settings.value.sync_rules ?? [])];
+  const existingIdx = editingRuleId.value
+    ? nextRules.findIndex((r) => r.id === editingRuleId.value)
+    : -1;
+  const entry: SyncRule = {
+    id: editingRuleId.value ?? `rule_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: ruleName.value.trim(),
+    enabled: existingIdx >= 0 ? nextRules[existingIdx].enabled : true,
+    source_id: ruleSourceId.value || null,
+    kind_filter: ruleKindFilter.value,
+    match_field: ruleMatchField.value,
+    match_mode: ruleMatchMode.value,
+    pattern,
+    quadrant: ruleQuadrant.value || null,
+    remind_action: remindAction,
+  };
+
+  if (existingIdx >= 0) {
+    nextRules[existingIdx] = entry;
+  } else {
+    nextRules.push(entry);
+  }
+
+  const prevRules = settings.value.sync_rules ?? [];
+  settings.value.sync_rules = nextRules;
+  try {
+    await persistSettings(t('settings.syncRulesSaved'));
+    showRuleForm.value = false;
+    resetRuleForm();
+  } catch (err) {
+    settings.value.sync_rules = prevRules;
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+  }
+}
+
+async function toggleSyncRuleEnabled(ruleId: string) {
+  if (!settings.value) return;
+  settings.value.sync_rules = (settings.value.sync_rules ?? []).map((r) =>
+    r.id === ruleId ? { ...r, enabled: !r.enabled } : r,
+  );
+  await persistSettings(t('settings.syncRulesSaved'));
+}
+
+async function moveSyncRule(index: number, delta: -1 | 1) {
+  if (!settings.value) return;
+  const list = [...(settings.value.sync_rules ?? [])];
+  const target = index + delta;
+  if (target < 0 || target >= list.length) return;
+  [list[index], list[target]] = [list[target], list[index]];
+  settings.value.sync_rules = list;
+  await persistSettings(t('settings.syncRulesSaved'));
+}
+
+async function deleteSyncRule(ruleId: string) {
+  if (!settings.value) return;
+  settings.value.sync_rules = (settings.value.sync_rules ?? []).filter((r) => r.id !== ruleId);
+  if (editingRuleId.value === ruleId) {
+    showRuleForm.value = false;
+    resetRuleForm();
+  }
+  await persistSettings(t('settings.syncRulesSaved'));
+}
+
+async function handleApplySyncRulesToExisting() {
+  if (applyingSyncRules.value) return;
+  applyingSyncRules.value = true;
+  try {
+    const report = await applySyncRulesToExisting();
+    showToast(
+      t('settings.syncRulesApplied', {
+        matched: report.matched,
+        updated: report.updated,
+      }),
+    );
+    if (report.updated > 0) {
+      emit('synced');
+    }
+  } catch (err) {
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+  } finally {
+    applyingSyncRules.value = false;
+  }
+}
+
+function formatSyncRuleSourceName(sourceId: string | null): string {
+  if (!sourceId) return t('settings.syncRulesAllSources');
+  return sources.value.find((s) => s.id === sourceId)?.name ?? sourceId;
+}
+
+function formatSyncRuleField(field: SyncRuleField): string {
+  switch (field) {
+    case 'title':
+      return t('settings.syncRulesFieldTitle');
+    case 'notes':
+      return t('settings.syncRulesFieldNotes');
+    case 'link':
+      return t('settings.syncRulesFieldLink');
+    case 'any':
+      return t('settings.syncRulesFieldAny');
+  }
+}
+
+function formatSyncRuleRemind(action: SyncRuleRemindAction): string {
+  if (action.mode === 'default') return '';
+  if (action.mode === 'none') return t('editor.remindNone');
+  return REMIND_OPTIONS.value.find((o) => o.value === action.minutes)?.label ?? `${action.minutes}m`;
+}
 
 async function handleTestNotification() {
   if (testingNotification.value) return;
@@ -1747,6 +1928,237 @@ async function handleCheckUpdates() {
                 >
                   {{ t('settings.testNotificationBtn') }}
                 </button>
+              </div>
+            </section>
+
+            <!-- Sync Priority & Reminder Rules -->
+            <section class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  <span>{{ t('settings.syncRulesTitle') }}</span>
+                  <InfoTooltip :text="t('settings.syncRulesTip')" />
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-if="(settings.sync_rules?.length ?? 0) > 0"
+                    type="button"
+                    :disabled="applyingSyncRules"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
+                    @click="handleApplySyncRulesToExisting"
+                  >
+                    {{ t('settings.syncRulesApplyExisting') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="flex items-center gap-1 rounded-xl bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+                    @click="showRuleForm ? (showRuleForm = false) : openAddRuleForm()"
+                  >
+                    <Plus class="h-3 w-3" />
+                    <span>{{ t('settings.syncRulesAdd') }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Add / Edit Rule Form -->
+              <form
+                v-if="showRuleForm"
+                class="space-y-2 rounded-xl border border-[var(--accent-border)] bg-[var(--surface-subtle)] p-3"
+                @submit.prevent="saveSyncRuleForm"
+              >
+                <div class="grid grid-cols-2 gap-2">
+                  <input
+                    v-model="ruleName"
+                    type="text"
+                    :placeholder="t('settings.syncRulesNamePlaceholder')"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  />
+                  <select
+                    v-model="ruleSourceId"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  >
+                    <option value="">{{ t('settings.syncRulesAllSources') }}</option>
+                    <option v-for="s in sources" :key="s.id" :value="s.id">
+                      {{ s.name }}
+                    </option>
+                  </select>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                  <select
+                    v-model="ruleKindFilter"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  >
+                    <option value="all">{{ t('settings.syncRulesKindAll') }}</option>
+                    <option value="meeting">{{ t('settings.syncRulesKindMeeting') }}</option>
+                    <option value="task">{{ t('settings.syncRulesKindTask') }}</option>
+                  </select>
+                  <select
+                    v-model="ruleMatchField"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  >
+                    <option value="title">{{ t('settings.syncRulesFieldTitle') }}</option>
+                    <option value="notes">{{ t('settings.syncRulesFieldNotes') }}</option>
+                    <option value="link">{{ t('settings.syncRulesFieldLink') }}</option>
+                    <option value="any">{{ t('settings.syncRulesFieldAny') }}</option>
+                  </select>
+                  <select
+                    v-model="ruleMatchMode"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  >
+                    <option value="contains">{{ t('settings.syncRulesModeContains') }}</option>
+                    <option value="regex">{{ t('settings.syncRulesModeRegex') }}</option>
+                  </select>
+                </div>
+
+                <input
+                  v-model="rulePattern"
+                  type="text"
+                  required
+                  :placeholder="
+                    ruleMatchMode === 'regex'
+                      ? t('settings.syncRulesPatternRegexPlaceholder')
+                      : t('settings.syncRulesPatternContainsPlaceholder')
+                  "
+                  class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  :class="ruleMatchMode === 'regex' ? 'font-mono' : ''"
+                />
+
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                    <span>{{ t('settings.syncRulesPriorityLabel') }}</span>
+                    <select
+                      v-model="ruleQuadrant"
+                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                    >
+                      <option value="">{{ t('settings.syncRulesPriorityKeep') }}</option>
+                      <option value="Q1">{{ t('settings.syncRulesPriorityQ1') }}</option>
+                      <option value="Q2">{{ t('settings.syncRulesPriorityQ2') }}</option>
+                      <option value="Q3">{{ t('settings.syncRulesPriorityQ3') }}</option>
+                      <option value="Q4">{{ t('settings.syncRulesPriorityQ4') }}</option>
+                    </select>
+                  </label>
+                  <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                    <span>{{ t('settings.syncRulesRemindLabel') }}</span>
+                    <select
+                      v-model="ruleRemindValue"
+                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                    >
+                      <option value="default">{{ t('settings.syncRulesRemindKeep') }}</option>
+                      <option value="none">{{ t('editor.remindNone') }}</option>
+                      <option value="0">{{ t('editor.remind0') }}</option>
+                      <option value="5">{{ t('editor.remind5') }}</option>
+                      <option value="10">{{ t('editor.remind10') }}</option>
+                      <option value="15">{{ t('editor.remind15') }}</option>
+                      <option value="30">{{ t('editor.remind30') }}</option>
+                      <option value="60">{{ t('editor.remind60') }}</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--recessed)]"
+                    @click="showRuleForm = false; resetRuleForm()"
+                  >
+                    {{ t('editor.cancel') }}
+                  </button>
+                  <button
+                    type="submit"
+                    class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    {{ t('settings.syncRulesSave') }}
+                  </button>
+                </div>
+              </form>
+
+              <!-- Rules List -->
+              <ul v-if="(settings.sync_rules?.length ?? 0) > 0" class="space-y-1.5">
+                <li
+                  v-for="(rule, idx) in settings.sync_rules"
+                  :key="rule.id"
+                  class="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2"
+                  :class="rule.enabled ? '' : 'opacity-60'"
+                >
+                  <div class="min-w-0 flex-1 space-y-0.5">
+                    <div class="flex items-center gap-1.5">
+                      <span class="truncate font-medium text-[var(--ink-strong)]">
+                        {{ rule.name || rule.pattern }}
+                      </span>
+                      <span class="shrink-0 rounded-md bg-[var(--recessed)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
+                        {{ formatSyncRuleSourceName(rule.source_id) }}
+                      </span>
+                      <span
+                        v-if="rule.quadrant"
+                        class="shrink-0 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-ink)]"
+                      >
+                        {{ rule.quadrant }}
+                      </span>
+                      <span
+                        v-if="formatSyncRuleRemind(rule.remind_action)"
+                        class="shrink-0 rounded-md bg-[var(--sage-soft)] px-1.5 py-0.5 text-[10px] text-[var(--sage-ink)]"
+                      >
+                        {{ formatSyncRuleRemind(rule.remind_action) }}
+                      </span>
+                    </div>
+                    <div class="truncate text-[10px] text-[var(--ink-muted)]">
+                      {{ formatSyncRuleField(rule.match_field) }}
+                      · {{ rule.match_mode === 'regex' ? t('settings.syncRulesModeRegex') : t('settings.syncRulesModeContains') }}:
+                      <span :class="rule.match_mode === 'regex' ? 'font-mono' : ''">{{ rule.pattern }}</span>
+                    </div>
+                  </div>
+
+                  <div class="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      :disabled="idx === 0"
+                      class="rounded-md p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-30"
+                      :title="t('settings.syncRulesMoveUp')"
+                      @click="moveSyncRule(idx, -1)"
+                    >
+                      <ChevronUp class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="idx === settings.sync_rules.length - 1"
+                      class="rounded-md p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-30"
+                      :title="t('settings.syncRulesMoveDown')"
+                      @click="moveSyncRule(idx, 1)"
+                    >
+                      <ChevronDown class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md p-1 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+                      :title="t('settings.pluginEditConfig')"
+                      @click="openEditRuleForm(rule)"
+                    >
+                      <Pencil class="h-3 w-3" />
+                    </button>
+                    <ToggleSwitch
+                      :model-value="rule.enabled"
+                      size="sm"
+                      class="mx-1"
+                      :aria-label="rule.name || rule.pattern"
+                      @update:model-value="toggleSyncRuleEnabled(rule.id)"
+                    />
+                    <button
+                      type="button"
+                      class="rounded-md p-1 text-[var(--ink-faint)] transition hover:bg-[#C5503B]/10 hover:text-[#C5503B]"
+                      :title="t('settings.deleteSource')"
+                      @click="deleteSyncRule(rule.id)"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              </ul>
+
+              <div
+                v-else-if="!showRuleForm"
+                class="rounded-xl border border-dashed border-[var(--border-strong)] px-4 py-5 text-center text-[11px] text-[var(--ink-muted)]"
+              >
+                {{ t('settings.syncRulesEmpty') }}
               </div>
             </section>
           </div>

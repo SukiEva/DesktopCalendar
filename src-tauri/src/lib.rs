@@ -396,6 +396,7 @@ pub fn run() {
             commands::reorder_todos,
             commands::get_settings,
             commands::update_settings,
+            commands::apply_sync_rules_to_existing,
             commands::regenerate_push_token,
             commands::set_window_mode,
             commands::toggle_window_mode,

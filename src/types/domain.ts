@@ -247,12 +247,39 @@ export interface ProxySettings {
   scopes: ProxyScopes;
 }
 
+export type SyncRuleField = 'title' | 'notes' | 'link' | 'any';
+export type SyncRuleMatchMode = 'contains' | 'regex';
+export type SyncRuleKindFilter = 'all' | 'meeting' | 'task';
+export type SyncRuleRemindAction =
+  | { mode: 'default' }
+  | { mode: 'none' }
+  | { mode: 'minutes'; minutes: RemindMinutes };
+
+export interface SyncRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  source_id: string | null;
+  kind_filter: SyncRuleKindFilter;
+  match_field: SyncRuleField;
+  match_mode: SyncRuleMatchMode;
+  pattern: string;
+  quadrant: Quadrant | null;
+  remind_action: SyncRuleRemindAction;
+}
+
+export interface ApplySyncRulesReport {
+  matched: number;
+  updated: number;
+}
+
 export interface AppSettings {
   window: WindowSettings;
   reminders: ReminderSettings;
   general: GeneralSettings;
   local_push: LocalPushSettings;
   proxy: ProxySettings;
+  sync_rules: SyncRule[];
 }
 
 export function deriveQuadrant(todo: Pick<Todo, 'important' | 'urgent'>): Quadrant {

@@ -438,6 +438,93 @@ impl Default for ProxySettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncRuleField {
+    #[default]
+    Title,
+    Notes,
+    Link,
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncRuleMatchMode {
+    #[default]
+    Contains,
+    Regex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncRuleKindFilter {
+    #[default]
+    All,
+    Meeting,
+    Task,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SyncRuleRemindAction {
+    #[default]
+    Default,
+    None,
+    Minutes { minutes: u16 },
+}
+
+fn default_sync_rule_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncRule {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_sync_rule_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub kind_filter: SyncRuleKindFilter,
+    #[serde(default)]
+    pub match_field: SyncRuleField,
+    #[serde(default)]
+    pub match_mode: SyncRuleMatchMode,
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub quadrant: Option<String>,
+    #[serde(default)]
+    pub remind_action: SyncRuleRemindAction,
+}
+
+pub fn validate_sync_rules(rules: &[SyncRule]) -> Result<(), DomainError> {
+    for rule in rules {
+        if let Some(ref q) = rule.quadrant {
+            if !matches!(q.as_str(), "Q1" | "Q2" | "Q3" | "Q4") {
+                return Err(DomainError::Validation(format!(
+                    "invalid sync rule quadrant: {q}"
+                )));
+            }
+        }
+        if rule.match_mode == SyncRuleMatchMode::Regex {
+            let trimmed = rule.pattern.trim();
+            if !trimmed.is_empty() {
+                regex::RegexBuilder::new(trimmed)
+                    .case_insensitive(true)
+                    .build()
+                    .map_err(|e| {
+                        DomainError::Validation(format!("Invalid sync rule regex: {e}"))
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppSettings {
     pub window: WindowSettings,
@@ -446,6 +533,8 @@ pub struct AppSettings {
     pub local_push: LocalPushSettings,
     #[serde(default)]
     pub proxy: ProxySettings,
+    #[serde(default)]
+    pub sync_rules: Vec<SyncRule>,
 }
 
 #[derive(Debug, Error)]

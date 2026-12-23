@@ -4,6 +4,7 @@ import { computeNextSchedule } from '@/utils/recurrence';
 import {
   formatLocalDate,
   type AppSettings,
+  type ApplySyncRulesReport,
   type CalendarMode,
   type CreateTodoInput,
   type FontFamilyId,
@@ -129,6 +130,7 @@ let previewSettings: AppSettings = {
       plugins: true,
     },
   },
+  sync_rules: [],
 };
 
 function createSeedPreviewTodos(): Todo[] {
@@ -493,6 +495,13 @@ export async function updateSettings(settings: AppSettings): Promise<AppSettings
   }
   previewSettings = structuredClone(settings);
   return structuredClone(previewSettings);
+}
+
+export async function applySyncRulesToExisting(): Promise<ApplySyncRulesReport> {
+  if (isTauriRuntime()) {
+    return invoke<ApplySyncRulesReport>('apply_sync_rules_to_existing');
+  }
+  return { matched: 0, updated: 0 };
 }
 
 export async function regeneratePushToken(): Promise<string> {

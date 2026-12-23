@@ -598,6 +598,9 @@ impl Database {
             if let Some(raw) = get_setting_raw(conn, "proxy")? {
                 settings.proxy = serde_json::from_str(&raw)?;
             }
+            if let Some(raw) = get_setting_raw(conn, "sync_rules")? {
+                settings.sync_rules = serde_json::from_str(&raw)?;
+            }
             Ok(settings)
         })
     }
@@ -610,6 +613,11 @@ impl Database {
             put_setting_raw(&tx, "general", &serde_json::to_string(&settings.general)?)?;
             put_setting_raw(&tx, "local_push", &serde_json::to_string(&settings.local_push)?)?;
             put_setting_raw(&tx, "proxy", &serde_json::to_string(&settings.proxy)?)?;
+            put_setting_raw(
+                &tx,
+                "sync_rules",
+                &serde_json::to_string(&settings.sync_rules)?,
+            )?;
             tx.commit()?;
             Ok(())
         })

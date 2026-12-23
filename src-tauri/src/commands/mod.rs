@@ -516,6 +516,7 @@ pub fn update_settings(
 ) -> Result<AppSettings, ApiError> {
     settings.proxy.url = settings.proxy.url.trim().to_string();
     crate::net::validate_proxy_settings(&settings.proxy).map_err(ApiError::from)?;
+    crate::domain::validate_sync_rules(&settings.sync_rules).map_err(ApiError::from)?;
     db.save_settings(&settings).map_err(ApiError::from)?;
     push_mgr.reconfigure(app.clone(), &settings.local_push);
 
@@ -529,6 +530,21 @@ pub fn update_settings(
     sync_tray_menu_state(&app, &settings);
 
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn apply_sync_rules_to_existing(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+) -> Result<crate::sync::ApplySyncRulesReport, ApiError> {
+    let report = SyncEngine::apply_rules_to_existing(&db).map_err(ApiError::from)?;
+    if report.updated > 0 {
+        let _ = app.emit(
+            "todos:changed",
+            serde_json::json!({ "reason": "sync_rules" }),
+        );
+    }
+    Ok(report)
 }
 
 #[tauri::command]

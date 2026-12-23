@@ -13,7 +13,117 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::db::{default_reminder_for, schedule_to_columns, Database};
-use crate::domain::{validate_todo_fields, DomainError, Schedule, SourceId, TodoKind};
+use crate::domain::{
+    validate_todo_fields, DomainError, Schedule, SourceId, SyncRule, SyncRuleField,
+    SyncRuleKindFilter, SyncRuleMatchMode, SyncRuleRemindAction, TodoKind,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleMatchOutcome {
+    pub important: Option<bool>,
+    pub urgent: Option<bool>,
+    pub remind_action: SyncRuleRemindAction,
+}
+
+pub fn quadrant_to_flags(quadrant: &str) -> Option<(bool, bool)> {
+    match quadrant {
+        "Q1" => Some((true, true)),
+        "Q2" => Some((true, false)),
+        "Q3" => Some((false, true)),
+        "Q4" => Some((false, false)),
+        _ => None,
+    }
+}
+
+pub fn match_sync_rules(
+    rules: &[SyncRule],
+    source_id: &str,
+    kind: TodoKind,
+    title: &str,
+    notes: &str,
+    link: &str,
+) -> Option<RuleMatchOutcome> {
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        if let Some(ref target_source) = rule.source_id {
+            if !target_source.is_empty() && target_source != source_id {
+                continue;
+            }
+        }
+        let kind_ok = match rule.kind_filter {
+            SyncRuleKindFilter::All => true,
+            SyncRuleKindFilter::Meeting => kind == TodoKind::Meeting,
+            SyncRuleKindFilter::Task => kind == TodoKind::Task,
+        };
+        if !kind_ok {
+            continue;
+        }
+        let pattern = rule.pattern.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+
+        let haystacks: [&str; 3] = match rule.match_field {
+            SyncRuleField::Title => [title, "", ""],
+            SyncRuleField::Notes => [notes, "", ""],
+            SyncRuleField::Link => [link, "", ""],
+            SyncRuleField::Any => [title, notes, link],
+        };
+
+        let matched = match rule.match_mode {
+            SyncRuleMatchMode::Contains => {
+                let keywords: Vec<String> = pattern
+                    .split([',', '，', ';', '；', '|', '\n'])
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if keywords.is_empty() {
+                    false
+                } else {
+                    haystacks.iter().any(|h| {
+                        if h.is_empty() {
+                            return false;
+                        }
+                        let lower = h.to_lowercase();
+                        keywords.iter().any(|kw| lower.contains(kw))
+                    })
+                }
+            }
+            SyncRuleMatchMode::Regex => {
+                match regex::RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .build()
+                {
+                    Ok(re) => haystacks.iter().any(|h| !h.is_empty() && re.is_match(h)),
+                    Err(_) => false,
+                }
+            }
+        };
+
+        if matched {
+            let (important, urgent) = rule
+                .quadrant
+                .as_deref()
+                .and_then(quadrant_to_flags)
+                .map(|(imp, urg)| (Some(imp), Some(urg)))
+                .unwrap_or((None, None));
+            return Some(RuleMatchOutcome {
+                important,
+                urgent,
+                remind_action: rule.remind_action,
+            });
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplySyncRulesReport {
+    pub matched: usize,
+    pub updated: usize,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalTodo {
@@ -203,9 +313,35 @@ impl SyncEngine {
                 match existing {
                     None => {
                         let id = Uuid::now_v7().to_string();
-                        let important = item.important.unwrap_or(default_important);
-                        let urgent = item.urgent.unwrap_or(default_urgent);
-                        let remind = default_reminder_for(&settings.reminders, item.kind, &item.schedule);
+                        let rule_hit = match_sync_rules(
+                            &settings.sync_rules,
+                            source_id,
+                            item.kind,
+                            item.title.trim(),
+                            &item.notes,
+                            item.link.trim(),
+                        );
+                        let mut important = item.important.unwrap_or(default_important);
+                        let mut urgent = item.urgent.unwrap_or(default_urgent);
+                        let mut remind =
+                            default_reminder_for(&settings.reminders, item.kind, &item.schedule);
+                        if let Some(hit) = rule_hit {
+                            if let Some(imp) = hit.important {
+                                important = imp;
+                            }
+                            if let Some(urg) = hit.urgent {
+                                urgent = urg;
+                            }
+                            if matches!(item.schedule, Schedule::Timed { .. }) {
+                                match hit.remind_action {
+                                    SyncRuleRemindAction::Default => {}
+                                    SyncRuleRemindAction::None => remind = None,
+                                    SyncRuleRemindAction::Minutes { minutes } => {
+                                        remind = Some(minutes);
+                                    }
+                                }
+                            }
+                        }
 
                         tx.execute(
                             "INSERT INTO todos (
@@ -317,6 +453,120 @@ impl SyncEngine {
             })
         })
     }
+
+    /// Re-evaluates all enabled `sync_rules` against existing uncompleted external todos.
+    pub fn apply_rules_to_existing(db: &Database) -> Result<ApplySyncRulesReport, DomainError> {
+        let settings = db.get_settings()?;
+        let now = Utc::now().timestamp();
+        let mut matched = 0usize;
+        let mut updated = 0usize;
+
+        db.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut stmt = tx.prepare(
+                "SELECT id, source_id, kind, title, notes, link, schedule_kind,
+                        important, urgent, remind_before_minutes
+                 FROM todos
+                 WHERE source_id IS NOT NULL AND completed_at IS NULL",
+            )?;
+            let rows: Vec<(
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                i64,
+                Option<i64>,
+            )> = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+
+            for (
+                id,
+                source_id,
+                kind_str,
+                title,
+                notes,
+                link,
+                schedule_kind,
+                old_imp,
+                old_urg,
+                old_remind,
+            ) in rows
+            {
+                let kind = if kind_str == "meeting" {
+                    TodoKind::Meeting
+                } else {
+                    TodoKind::Task
+                };
+                let Some(hit) = match_sync_rules(
+                    &settings.sync_rules,
+                    &source_id,
+                    kind,
+                    &title,
+                    &notes,
+                    &link,
+                ) else {
+                    continue;
+                };
+                matched += 1;
+
+                let next_imp = hit.important.map(i64::from).unwrap_or(old_imp);
+                let next_urg = hit.urgent.map(i64::from).unwrap_or(old_urg);
+                let next_remind = if schedule_kind == "timed" {
+                    match hit.remind_action {
+                        SyncRuleRemindAction::Default => old_remind,
+                        SyncRuleRemindAction::None => None,
+                        SyncRuleRemindAction::Minutes { minutes } => Some(i64::from(minutes)),
+                    }
+                } else {
+                    old_remind
+                };
+
+                if next_imp != old_imp || next_urg != old_urg || next_remind != old_remind {
+                    let remind_changed = next_remind != old_remind;
+                    tx.execute(
+                        "UPDATE todos
+                         SET important = ?2,
+                             urgent = ?3,
+                             remind_before_minutes = ?4,
+                             reminded_for_start_at = CASE WHEN ?5 = 1 THEN NULL ELSE reminded_for_start_at END,
+                             updated_at = ?6
+                         WHERE id = ?1",
+                        params![
+                            id,
+                            next_imp,
+                            next_urg,
+                            next_remind,
+                            i64::from(remind_changed),
+                            now,
+                        ],
+                    )?;
+                    updated += 1;
+                }
+            }
+
+            tx.commit()?;
+            Ok(ApplySyncRulesReport { matched, updated })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -412,5 +662,137 @@ mod tests {
         assert!(after[0].important && after[0].urgent);
         assert_eq!(after[0].notes, "My local prep notes");
         assert_eq!(after[0].remind_before_minutes, Some(30));
+    }
+
+    #[test]
+    fn sync_rules_assign_priority_and_reminder_on_create_and_apply_to_existing() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO sources (id, name, source_type, enabled, config_json, created_at, updated_at)
+                 VALUES ('src-outlook', 'Outlook', 'outlook_local', 1, '{}', ?1, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let mut settings = db.get_settings().unwrap();
+        settings.sync_rules = vec![
+            SyncRule {
+                id: "r1".into(),
+                name: "Review P1".into(),
+                enabled: true,
+                source_id: None,
+                kind_filter: SyncRuleKindFilter::Meeting,
+                match_field: SyncRuleField::Title,
+                match_mode: SyncRuleMatchMode::Contains,
+                pattern: "评审, 1on1".into(),
+                quadrant: Some("Q1".into()),
+                remind_action: SyncRuleRemindAction::Minutes { minutes: 15 },
+            },
+            SyncRule {
+                id: "r2".into(),
+                name: "FYI Mute".into(),
+                enabled: true,
+                source_id: Some("src-outlook".into()),
+                kind_filter: SyncRuleKindFilter::All,
+                match_field: SyncRuleField::Title,
+                match_mode: SyncRuleMatchMode::Regex,
+                pattern: r"^\[?FYI\]?".into(),
+                quadrant: Some("Q4".into()),
+                remind_action: SyncRuleRemindAction::None,
+            },
+        ];
+        db.save_settings(&settings).unwrap();
+
+        let incoming = vec![
+            ExternalTodo {
+                external_id: "m1".into(),
+                title: "架构评审会".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Meeting,
+                schedule: Schedule::Timed {
+                    start_at: now + 7200,
+                    end_at: Some(now + 10800),
+                },
+                important: None,
+                urgent: None,
+            },
+            ExternalTodo {
+                external_id: "m2".into(),
+                title: "[FYI] 公司分享".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Meeting,
+                schedule: Schedule::Timed {
+                    start_at: now + 14400,
+                    end_at: Some(now + 18000),
+                },
+                important: None,
+                urgent: None,
+            },
+            ExternalTodo {
+                external_id: "m3".into(),
+                title: "普通周会".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Meeting,
+                schedule: Schedule::Timed {
+                    start_at: now + 21600,
+                    end_at: Some(now + 25200),
+                },
+                important: None,
+                urgent: None,
+            },
+        ];
+
+        SyncEngine::apply_payload(
+            &db,
+            "src-outlook",
+            SyncPayload::FullSnapshot(incoming),
+            false,
+            false,
+        )
+        .unwrap();
+
+        let todos = db.list_todos(true).unwrap();
+        let m1 = todos.iter().find(|t| t.external_id.as_deref() == Some("m1")).unwrap();
+        assert!(m1.important && m1.urgent);
+        assert_eq!(m1.remind_before_minutes, Some(15));
+
+        let m2 = todos.iter().find(|t| t.external_id.as_deref() == Some("m2")).unwrap();
+        assert!(!m2.important && !m2.urgent);
+        assert_eq!(m2.remind_before_minutes, None);
+
+        let m3 = todos.iter().find(|t| t.external_id.as_deref() == Some("m3")).unwrap();
+        assert!(!m3.important && !m3.urgent);
+        assert_eq!(m3.remind_before_minutes, Some(10));
+
+        // Add a new rule for "周会" and apply to existing uncompleted todos
+        settings.sync_rules.push(SyncRule {
+            id: "r3".into(),
+            name: "Weekly Q2".into(),
+            enabled: true,
+            source_id: None,
+            kind_filter: SyncRuleKindFilter::Meeting,
+            match_field: SyncRuleField::Title,
+            match_mode: SyncRuleMatchMode::Contains,
+            pattern: "周会".into(),
+            quadrant: Some("Q2".into()),
+            remind_action: SyncRuleRemindAction::Minutes { minutes: 5 },
+        });
+        db.save_settings(&settings).unwrap();
+
+        let report = SyncEngine::apply_rules_to_existing(&db).unwrap();
+        assert_eq!(report.matched, 3);
+        assert_eq!(report.updated, 1);
+
+        let after = db.list_todos(true).unwrap();
+        let m3_after = after.iter().find(|t| t.external_id.as_deref() == Some("m3")).unwrap();
+        assert!(m3_after.important && !m3_after.urgent);
+        assert_eq!(m3_after.remind_before_minutes, Some(5));
     }
 }
