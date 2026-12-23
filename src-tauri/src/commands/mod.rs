@@ -515,6 +515,9 @@ pub fn update_settings(
     mut settings: AppSettings,
 ) -> Result<AppSettings, ApiError> {
     settings.proxy.url = settings.proxy.url.trim().to_string();
+    settings.ai.base_url = settings.ai.base_url.trim().to_string();
+    settings.ai.api_key = settings.ai.api_key.trim().to_string();
+    settings.ai.model = settings.ai.model.trim().to_string();
     crate::net::validate_proxy_settings(&settings.proxy).map_err(ApiError::from)?;
     crate::domain::validate_sync_rules(&settings.sync_rules).map_err(ApiError::from)?;
     db.save_settings(&settings).map_err(ApiError::from)?;
@@ -530,6 +533,142 @@ pub fn update_settings(
     sync_tray_menu_state(&app, &settings);
 
     Ok(settings)
+}
+
+fn build_chat_completions_url(base_url: &str) -> Result<String, ApiError> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(ApiError {
+            code: "INVALID_AI_URL".into(),
+            message: "AI Base URL must start with http:// or https://".into(),
+        });
+    }
+    if trimmed.ends_with("/chat/completions") {
+        Ok(trimmed.to_string())
+    } else {
+        Ok(format!("{trimmed}/chat/completions"))
+    }
+}
+
+async fn call_openai_chat(
+    proxy: &crate::domain::ProxySettings,
+    ai: &crate::domain::AiSettings,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> Result<String, ApiError> {
+    let url = build_chat_completions_url(&ai.base_url)?;
+    let model = ai.model.trim();
+    if model.is_empty() {
+        return Err(ApiError {
+            code: "INVALID_AI_MODEL".into(),
+            message: "AI model name cannot be empty".into(),
+        });
+    }
+
+    let client = crate::net::build_http_client(
+        proxy,
+        crate::net::ProxyScope::Feeds,
+        std::time::Duration::from_secs(timeout_secs),
+        false,
+    )
+    .map_err(|e| ApiError {
+        code: "HTTP_CLIENT_ERROR".into(),
+        message: e,
+    })?;
+
+    let mut req = client.post(&url).json(&serde_json::json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ],
+        "temperature": 0.4
+    }));
+    let api_key = ai.api_key.trim();
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+
+    let resp = req.send().await.map_err(|e| ApiError {
+        code: "AI_REQUEST_FAILED".into(),
+        message: e.to_string(),
+    })?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| ApiError {
+        code: "AI_READ_FAILED".into(),
+        message: e.to_string(),
+    })?;
+    if !status.is_success() {
+        let preview: String = text.chars().take(240).collect();
+        return Err(ApiError {
+            code: format!("AI_HTTP_{}", status.as_u16()),
+            message: format!("HTTP {}: {}", status.as_u16(), preview),
+        });
+    }
+
+    let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| ApiError {
+        code: "AI_PARSE_ERROR".into(),
+        message: format!("Invalid JSON response: {e}"),
+    })?;
+    let content = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError {
+            code: "AI_EMPTY_RESPONSE".into(),
+            message: "AI returned an empty response".into(),
+        })?;
+    Ok(content.to_string())
+}
+
+#[tauri::command]
+pub async fn test_ai_connection(
+    db: State<'_, Arc<Database>>,
+    ai: crate::domain::AiSettings,
+) -> Result<String, ApiError> {
+    let proxy = db.get_settings().map_err(ApiError::from)?.proxy;
+    call_openai_chat(
+        &proxy,
+        &ai,
+        "You are a concise assistant.",
+        "Reply with OK.",
+        20,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn generate_ai_report(
+    db: State<'_, Arc<Database>>,
+    period: String,
+    markdown_context: String,
+    locale: String,
+) -> Result<String, ApiError> {
+    let settings = db.get_settings().map_err(ApiError::from)?;
+    if settings.ai.base_url.trim().is_empty() || settings.ai.model.trim().is_empty() {
+        return Err(ApiError {
+            code: "AI_NOT_CONFIGURED".into(),
+            message: "AI model is not configured yet".into(),
+        });
+    }
+
+    let is_en = locale == "en-US";
+    let is_weekly = period == "weekly";
+    let default_system = match (is_weekly, is_en) {
+        (true, true) => "You are a sharp work assistant. Rewrite the user's raw weekly task and meeting list into a concise, well-structured Markdown weekly report with sections: Completed Highlights, Key Meetings & Alignment, and Next Week's Focus. Keep facts accurate and do not invent items.",
+        (false, true) => "You are a sharp work assistant. Rewrite the user's raw daily task and meeting list into a concise, well-structured Markdown daily report with sections: Done Today, Meetings & Syncs, and Next Steps. Keep facts accurate and do not invent items.",
+        (true, false) => "你是一位高效简洁的职场助理。请根据用户提供的本周待办与会议原始清单，整理成一份条理清晰、专业凝练的 Markdown 周报，包含「本周完成」「重点会议与推进」「下周计划」三个板块。严格忠于原始内容，不要编造未出现的事项。",
+        (false, false) => "你是一位高效简洁的职场助理。请根据用户提供的今日待办与会议原始清单，整理成一份条理清晰、专业凝练的 Markdown 日报，包含「今日完成」「会议与沟通」「后续跟进」三个板块。严格忠于原始内容，不要编造未出现的事项。",
+    };
+    let system_prompt = if settings.ai.report_prompt.trim().is_empty() {
+        default_system.to_string()
+    } else {
+        settings.ai.report_prompt.trim().to_string()
+    };
+
+    call_openai_chat(&settings.proxy, &settings.ai, &system_prompt, &markdown_context, 60).await
 }
 
 #[tauri::command]

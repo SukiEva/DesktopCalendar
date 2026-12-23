@@ -4,7 +4,9 @@ import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Bell,
   Calendar,
+  Clock,
   ExternalLink,
+  FileText,
   LayoutGrid,
   ListTodo,
   Lock,
@@ -30,6 +32,7 @@ import ListView from '@/components/ListView.vue';
 import CalendarView from '@/components/CalendarView.vue';
 import TodoEditorModal, { type TodoModalState } from '@/components/TodoEditorModal.vue';
 import SourcesModal from '@/components/SourcesModal.vue';
+import ReportModal from '@/components/ReportModal.vue';
 import {
   createTodo,
   deleteTodo,
@@ -63,6 +66,8 @@ import {
 } from '@/themes/fonts';
 import { currentLocale, setAppLocale, t } from '@/i18n';
 import {
+  formatLocalDate,
+  formatTimeHm,
   quadrantFlags,
   type CalendarMode,
   sourceShowsInTodos,
@@ -89,6 +94,11 @@ const sourceFilter = ref<'default' | 'local' | 'all'>('default');
 const refreshing = ref(false);
 const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
+const sourcesInitialTab = ref<'general' | 'appearance' | 'reminders' | 'sources' | 'plugins' | 'push' | 'about' | undefined>(undefined);
+const reportOpen = ref(false);
+const postponingOverdue = ref(false);
+const nowSec = ref(Math.floor(Date.now() / 1000));
+let nowTickTimer: number | null = null;
 const leftTab = ref<'quadrant' | 'list'>('quadrant');
 const calendarMode = ref<CalendarMode>('month');
 const windowMode = ref<WindowMode>('desktop');
@@ -213,6 +223,123 @@ const filteredTodos = computed(() => {
   return base.filter((t) => includedIds.has(t.id));
 });
 
+function openSettingsModal(tab?: 'general' | 'appearance' | 'reminders' | 'sources' | 'plugins' | 'push' | 'about') {
+  sourcesInitialTab.value = tab;
+  sourcesOpen.value = true;
+}
+
+const nextMeetingInfo = computed(() => {
+  const now = nowSec.value;
+  const todayStr = formatLocalDate(new Date(now * 1000));
+  const candidates = todos.value
+    .filter((item) => {
+      if (item.kind !== 'meeting' || item.completed_at !== null) return false;
+      if (item.schedule.kind !== 'timed') return false;
+      const startDateStr = formatLocalDate(new Date(item.schedule.start_at * 1000));
+      if (startDateStr !== todayStr) return false;
+      const effectiveEnd = item.schedule.end_at ?? item.schedule.start_at + 1800;
+      return effectiveEnd > now;
+    })
+    .sort((a, b) => {
+      const sa = a.schedule.kind === 'timed' ? a.schedule.start_at : 0;
+      const sb = b.schedule.kind === 'timed' ? b.schedule.start_at : 0;
+      return sa - sb;
+    });
+
+  const target = candidates[0];
+  if (!target || target.schedule.kind !== 'timed') return null;
+  const startAt = target.schedule.start_at;
+  const inProgress = startAt <= now;
+  const diffMins = Math.max(1, Math.ceil((startAt - now) / 60));
+  let countdown = '';
+  if (inProgress) {
+    countdown = t('app.meetingInProgress');
+  } else if (diffMins < 60) {
+    countdown = t('app.meetingInMinutes', { min: diffMins });
+  } else {
+    const h = Math.floor(diffMins / 60);
+    const m = diffMins % 60;
+    countdown = m > 0 ? t('app.meetingInHoursMin', { h, m }) : t('app.meetingInHours', { h });
+  }
+  return {
+    todo: target,
+    timeLabel: formatTimeHm(startAt),
+    inProgress,
+    countdown,
+  };
+});
+
+const overdueTasks = computed(() => {
+  const nowDt = new Date(nowSec.value * 1000);
+  const todayStr = formatLocalDate(nowDt);
+  const todayStartSec = Math.floor(
+    new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate(), 0, 0, 0).getTime() / 1000,
+  );
+  return filteredTodos.value.filter((item) => {
+    if (item.kind !== 'task' || item.completed_at !== null) return false;
+    if (item.schedule.kind === 'all_day') {
+      return item.schedule.end_date < todayStr;
+    }
+    if (item.schedule.kind === 'timed') {
+      return item.schedule.start_at < todayStartSec;
+    }
+    return false;
+  });
+});
+
+async function handlePostponeOverdueToToday() {
+  if (postponingOverdue.value || overdueTasks.value.length === 0) return;
+  postponingOverdue.value = true;
+  try {
+    const nowDt = new Date();
+    const todayStr = formatLocalDate(nowDt);
+    const list = [...overdueTasks.value];
+    for (const item of list) {
+      if (item.schedule.kind === 'all_day') {
+        const oldStart = new Date(`${item.schedule.start_date}T00:00:00`);
+        const oldEnd = new Date(`${item.schedule.end_date}T00:00:00`);
+        const spanDays = Math.max(
+          0,
+          Math.round((oldEnd.getTime() - oldStart.getTime()) / 86_400_000),
+        );
+        const nextEnd = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + spanDays);
+        await updateTodo({
+          id: item.id,
+          schedule: {
+            kind: 'all_day',
+            start_date: todayStr,
+            end_date: formatLocalDate(nextEnd),
+          },
+        });
+      } else if (item.schedule.kind === 'timed') {
+        const oldStart = new Date(item.schedule.start_at * 1000);
+        const nextStart = new Date(
+          nowDt.getFullYear(),
+          nowDt.getMonth(),
+          nowDt.getDate(),
+          oldStart.getHours(),
+          oldStart.getMinutes(),
+          0,
+        );
+        const nextStartSec = Math.floor(nextStart.getTime() / 1000);
+        const duration =
+          item.schedule.end_at !== null ? item.schedule.end_at - item.schedule.start_at : null;
+        await updateTodo({
+          id: item.id,
+          schedule: {
+            kind: 'timed',
+            start_at: nextStartSec,
+            end_at: duration !== null ? nextStartSec + duration : null,
+          },
+        });
+      }
+    }
+    await refreshTodos();
+  } finally {
+    postponingOverdue.value = false;
+  }
+}
+
 function resetFilters() {
   kindFilter.value = 'all';
   sourceFilter.value = 'default';
@@ -260,6 +387,9 @@ onMounted(async () => {
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', handleSystemThemeChange);
+  nowTickTimer = window.setInterval(() => {
+    nowSec.value = Math.floor(Date.now() / 1000);
+  }, 30_000);
   window.addEventListener('keydown', handleGlobalKeydown);
 
   locked.value = settings.window.locked;
@@ -298,6 +428,7 @@ onUnmounted(() => {
   unlistenReminder?.();
   unlistenResized?.();
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
+  if (nowTickTimer !== null) window.clearInterval(nowTickTimer);
   window.removeEventListener('keydown', handleGlobalKeydown);
 });
 
@@ -530,6 +661,42 @@ function toggleRightCollapse() {
             <span>{{ t('app.list') }}</span>
           </button>
         </div>
+
+        <!-- Next Meeting Countdown Pill -->
+        <div
+          v-if="nextMeetingInfo"
+          class="hidden max-w-[260px] items-center gap-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] lg:flex"
+        >
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-1.5 text-left transition hover:opacity-85"
+            :title="`${nextMeetingInfo.timeLabel} ${nextMeetingInfo.todo.title} · ${nextMeetingInfo.countdown}`"
+            @click="openEditModal(nextMeetingInfo.todo)"
+          >
+            <Video class="h-3 w-3 shrink-0 text-[var(--accent)]" />
+            <span class="tabular-nums shrink-0 font-semibold">
+              {{ nextMeetingInfo.inProgress ? nextMeetingInfo.countdown : nextMeetingInfo.timeLabel }}
+            </span>
+            <span class="min-w-0 flex-1 truncate font-medium">
+              {{ nextMeetingInfo.todo.title }}
+            </span>
+            <span
+              v-if="!nextMeetingInfo.inProgress"
+              class="tabular-nums shrink-0 opacity-80"
+            >
+              · {{ nextMeetingInfo.countdown }}
+            </span>
+          </button>
+          <button
+            v-if="nextMeetingInfo.todo.link"
+            type="button"
+            class="shrink-0 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-medium text-white transition hover:bg-[var(--accent-hover)]"
+            :title="t('reminder.joinMeeting')"
+            @click.stop="openExternalUrl(nextMeetingInfo.todo.link)"
+          >
+            {{ t('app.joinShort') }}
+          </button>
+        </div>
       </div>
 
       <div class="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
@@ -573,8 +740,17 @@ function toggleRightCollapse() {
         <button
           type="button"
           class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+          :title="t('report.title')"
+          @click="reportOpen = true"
+        >
+          <FileText class="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          class="rounded-lg p-1.5 text-[var(--ink-secondary)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
           :title="t('app.settingsTitle')"
-          @click="sourcesOpen = true"
+          @click="openSettingsModal()"
         >
           <Settings class="h-3.5 w-3.5" />
         </button>
@@ -751,6 +927,24 @@ function toggleRightCollapse() {
               {{ t('filter.reset') }}
             </button>
           </div>
+          <!-- Overdue Tasks Quick Postpone Banner -->
+          <div
+            v-if="overdueTasks.length > 0"
+            class="flex items-center justify-between gap-2 rounded-xl border border-[#C5503B]/25 bg-[#C5503B]/8 px-2.5 py-1.5 text-[11px]"
+          >
+            <span class="flex min-w-0 items-center gap-1.5 font-medium text-[#C5503B]">
+              <Clock class="h-3.5 w-3.5 shrink-0" />
+              <span class="truncate">{{ t('app.overdueBanner', { count: overdueTasks.length }) }}</span>
+            </span>
+            <button
+              type="button"
+              :disabled="postponingOverdue"
+              class="shrink-0 rounded-lg bg-[#C5503B] px-2 py-0.5 text-[10px] font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+              @click="handlePostponeOverdueToToday"
+            >
+              {{ t('app.postponeToday') }}
+            </button>
+          </div>
         </div>
 
         <div class="min-h-0 flex-1 overflow-hidden">
@@ -810,13 +1004,14 @@ function toggleRightCollapse() {
 
     <SourcesModal
       :open="sourcesOpen"
+      :initial-tab="sourcesInitialTab"
       :theme-mode="themeMode"
       :light-theme="lightTheme"
       :dark-theme="darkTheme"
       :font-family="fontFamily"
       :font-size="fontSize"
       :locale="currentLocale"
-      @close="sourcesOpen = false"
+      @close="sourcesOpen = false; sourcesInitialTab = undefined"
       @synced="refreshTodos"
       @update:theme-mode="selectThemeMode"
       @update:light-theme="selectLightTheme"
@@ -824,6 +1019,14 @@ function toggleRightCollapse() {
       @update:font-family="selectFontFamily"
       @update:font-size="selectFontSize"
       @update:locale="selectLocale"
+    />
+
+    <ReportModal
+      :open="reportOpen"
+      :todos="todos"
+      :locale="currentLocale"
+      @close="reportOpen = false"
+      @open-ai-settings="reportOpen = false; openSettingsModal('push')"
     />
 
     <!-- In-App Reminder Banner Stack (fallback & complement to OS Toast) -->

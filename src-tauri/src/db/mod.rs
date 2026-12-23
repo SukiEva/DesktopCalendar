@@ -601,6 +601,9 @@ impl Database {
             if let Some(raw) = get_setting_raw(conn, "sync_rules")? {
                 settings.sync_rules = serde_json::from_str(&raw)?;
             }
+            if let Some(raw) = get_setting_raw(conn, "ai")? {
+                settings.ai = serde_json::from_str(&raw)?;
+            }
             Ok(settings)
         })
     }
@@ -618,6 +621,7 @@ impl Database {
                 "sync_rules",
                 &serde_json::to_string(&settings.sync_rules)?,
             )?;
+            put_setting_raw(&tx, "ai", &serde_json::to_string(&settings.ai)?)?;
             tx.commit()?;
             Ok(())
         })

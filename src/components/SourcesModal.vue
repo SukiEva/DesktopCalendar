@@ -74,6 +74,7 @@ import {
   openExternalUrl,
   regeneratePushToken,
   sendTestNotification,
+  testAiConnection,
   triggerSourceSync,
   updateSettings,
   updateSource,
@@ -104,6 +105,7 @@ import {
 
 const props = defineProps<{
   open: boolean;
+  initialTab?: SettingsTab;
   themeMode: ThemeMode;
   lightTheme: string;
   darkTheme: string;
@@ -515,11 +517,42 @@ watch(
     if (isOpen) {
       toast.value = '';
       showAddForm.value = false;
+      if (props.initialTab) {
+        activeTab.value = props.initialTab;
+      }
       loadAll();
     }
   },
   { immediate: true },
 );
+
+const testingAi = ref(false);
+
+async function handleSaveAiSettings() {
+  if (!settings.value) return;
+  try {
+    await persistSettings(t('settings.aiSaved'));
+  } catch (err) {
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+  }
+}
+
+async function handleTestAiConnection() {
+  if (!settings.value || testingAi.value) return;
+  testingAi.value = true;
+  try {
+    await testAiConnection(settings.value.ai);
+    showToast(t('settings.aiTestOk'));
+  } catch (err) {
+    const msg =
+      typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message: unknown }).message)
+        : String(err);
+    showToast(t('settings.aiTestFail', { err: msg }));
+  } finally {
+    testingAi.value = false;
+  }
+}
 
 const testingNotification = ref(false);
 const applyingSyncRules = ref(false);
@@ -2879,8 +2912,82 @@ async function handleCheckUpdates() {
             @toast="(msg) => showToast(msg)"
           />
 
-          <!-- Tab 5: Local HTTP Push API & MCP -->
+          <!-- Tab 5: Local HTTP Push API & MCP & AI Model -->
           <div v-else-if="activeTab === 'push' && settings" class="space-y-3.5">
+            <!-- AI Model Configuration (OpenAI-compatible) -->
+            <section class="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1 font-medium text-[var(--ink-strong)]">
+                    <span>{{ t('settings.aiTitle') }}</span>
+                    <InfoTooltip :text="t('settings.aiTip')" />
+                  </div>
+                  <div class="text-[11px] text-[var(--ink-muted)]">
+                    {{ t('settings.aiSub') }}
+                  </div>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    :disabled="testingAi"
+                    class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] disabled:opacity-50"
+                    @click="handleTestAiConnection"
+                  >
+                    {{ testingAi ? t('settings.pluginTesting') : t('settings.aiTestBtn') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+                    @click="handleSaveAiSettings"
+                  >
+                    {{ t('settings.apply') }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 text-[11px]">
+                <label class="space-y-1 text-[var(--ink-secondary)]">
+                  <span>{{ t('settings.aiBaseUrl') }}</span>
+                  <input
+                    v-model="settings.ai.base_url"
+                    type="url"
+                    placeholder="https://api.openai.com/v1"
+                    class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  />
+                </label>
+                <label class="space-y-1 text-[var(--ink-secondary)]">
+                  <span>{{ t('settings.aiModel') }}</span>
+                  <input
+                    v-model="settings.ai.model"
+                    type="text"
+                    placeholder="gpt-4o-mini / deepseek-chat"
+                    class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  />
+                </label>
+              </div>
+
+              <label class="block space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                <span>{{ t('settings.aiApiKey') }}</span>
+                <input
+                  v-model="settings.ai.api_key"
+                  type="password"
+                  autocomplete="off"
+                  :placeholder="t('settings.aiApiKeyPlaceholder')"
+                  class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                />
+              </label>
+
+              <label class="block space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                <span>{{ t('settings.aiPromptLabel') }}</span>
+                <textarea
+                  v-model="settings.ai.report_prompt"
+                  rows="2"
+                  :placeholder="t('settings.aiPromptPlaceholder')"
+                  class="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                />
+              </label>
+            </section>
+
             <section class="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
               <div class="flex items-center justify-between px-3.5 py-2.5">
                 <div>

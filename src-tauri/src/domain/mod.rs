@@ -525,6 +525,18 @@ pub fn validate_sync_rules(rules: &[SyncRule]) -> Result<(), DomainError> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSettings {
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub report_prompt: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppSettings {
     pub window: WindowSettings,
@@ -535,6 +547,8 @@ pub struct AppSettings {
     pub proxy: ProxySettings,
     #[serde(default)]
     pub sync_rules: Vec<SyncRule>,
+    #[serde(default)]
+    pub ai: AiSettings,
 }
 
 #[derive(Debug, Error)]

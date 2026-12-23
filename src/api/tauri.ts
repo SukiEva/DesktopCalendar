@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { computeNextSchedule } from '@/utils/recurrence';
 import {
   formatLocalDate,
+  type AiSettings,
   type AppSettings,
   type ApplySyncRulesReport,
   type CalendarMode,
@@ -131,6 +132,12 @@ let previewSettings: AppSettings = {
     },
   },
   sync_rules: [],
+  ai: {
+    base_url: '',
+    api_key: '',
+    model: '',
+    report_prompt: '',
+  },
 };
 
 function createSeedPreviewTodos(): Todo[] {
@@ -502,6 +509,28 @@ export async function applySyncRulesToExisting(): Promise<ApplySyncRulesReport> 
     return invoke<ApplySyncRulesReport>('apply_sync_rules_to_existing');
   }
   return { matched: 0, updated: 0 };
+}
+
+export async function testAiConnection(ai: AiSettings): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('test_ai_connection', { ai });
+  }
+  return 'OK (preview)';
+}
+
+export async function generateAiReport(
+  period: 'daily' | 'weekly',
+  markdownContext: string,
+  locale: Locale,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('generate_ai_report', {
+      period,
+      markdownContext,
+      locale,
+    });
+  }
+  return `${markdownContext}\n\n> (Preview mode: AI generation runs in desktop app)`;
 }
 
 export async function regeneratePushToken(): Promise<string> {

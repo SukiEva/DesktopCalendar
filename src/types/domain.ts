@@ -273,6 +273,13 @@ export interface ApplySyncRulesReport {
   updated: number;
 }
 
+export interface AiSettings {
+  base_url: string;
+  api_key: string;
+  model: string;
+  report_prompt: string;
+}
+
 export interface AppSettings {
   window: WindowSettings;
   reminders: ReminderSettings;
@@ -280,6 +287,7 @@ export interface AppSettings {
   local_push: LocalPushSettings;
   proxy: ProxySettings;
   sync_rules: SyncRule[];
+  ai: AiSettings;
 }
 
 export function deriveQuadrant(todo: Pick<Todo, 'important' | 'urgent'>): Quadrant {
