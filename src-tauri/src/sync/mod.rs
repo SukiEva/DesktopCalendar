@@ -35,6 +35,20 @@ pub fn quadrant_to_flags(quadrant: &str) -> Option<(bool, bool)> {
     }
 }
 
+pub fn rules_need_body(rules: &[SyncRule], source_id: &str) -> bool {
+    rules.iter().any(|rule| {
+        if !rule.enabled || rule.pattern.trim().is_empty() {
+            return false;
+        }
+        if let Some(ref target) = rule.source_id {
+            if !target.is_empty() && target != source_id {
+                return false;
+            }
+        }
+        matches!(rule.match_field, SyncRuleField::Notes | SyncRuleField::Any)
+    })
+}
+
 pub fn match_sync_rules(
     rules: &[SyncRule],
     source_id: &str,
@@ -42,6 +56,7 @@ pub fn match_sync_rules(
     title: &str,
     notes: &str,
     link: &str,
+    body: &str,
 ) -> Option<RuleMatchOutcome> {
     for rule in rules {
         if !rule.enabled {
@@ -65,11 +80,11 @@ pub fn match_sync_rules(
             continue;
         }
 
-        let haystacks: [&str; 3] = match rule.match_field {
-            SyncRuleField::Title => [title, "", ""],
-            SyncRuleField::Notes => [notes, "", ""],
-            SyncRuleField::Link => [link, "", ""],
-            SyncRuleField::Any => [title, notes, link],
+        let haystacks: [&str; 4] = match rule.match_field {
+            SyncRuleField::Title => [title, "", "", ""],
+            SyncRuleField::Notes => [notes, body, "", ""],
+            SyncRuleField::Link => [link, "", "", ""],
+            SyncRuleField::Any => [title, notes, link, body],
         };
 
         let matched = match rule.match_mode {
@@ -131,6 +146,10 @@ pub struct ExternalTodo {
     pub title: String,
     #[serde(default)]
     pub notes: String,
+    /// Optional extra body text (e.g. Outlook appointment Body) used only for sync rule
+    /// matching on initial creation, without polluting the persisted `notes` field.
+    #[serde(default, skip_serializing)]
+    pub match_body: String,
     #[serde(default)]
     pub link: String,
     #[serde(default)]
@@ -151,6 +170,7 @@ pub struct SyncContext {
     pub now_utc: i64,
     pub http_client: reqwest::Client,
     pub etag: Option<String>,
+    pub include_body: bool,
 }
 
 pub struct FetchOutcome {
@@ -193,12 +213,17 @@ impl SyncEngine {
         http_client: reqwest::Client,
     ) -> Result<SyncReport, SourceError> {
         let source = db.get_source(source_id)?;
+        let include_body = db
+            .get_settings()
+            .map(|s| rules_need_body(&s.sync_rules, &source.id))
+            .unwrap_or(false);
         let now = Utc::now().timestamp();
         let ctx = SyncContext {
             source_id: source.id.clone(),
             now_utc: now,
             http_client,
             etag: None,
+            include_body,
         };
 
         let (outcome, default_important, default_urgent) = match source.source_type {
@@ -320,6 +345,7 @@ impl SyncEngine {
                             item.title.trim(),
                             &item.notes,
                             item.link.trim(),
+                            &item.match_body,
                         );
                         let mut important = item.important.unwrap_or(default_important);
                         let mut urgent = item.urgent.unwrap_or(default_urgent);
@@ -523,6 +549,7 @@ impl SyncEngine {
                     &title,
                     &notes,
                     &link,
+                    "",
                 ) else {
                     continue;
                 };
@@ -593,6 +620,7 @@ mod tests {
                 external_id: "evt-1".into(),
                 title: "Design Review".into(),
                 notes: "Initial agenda".into(),
+                match_body: String::new(),
                 link: "https://meet.example.com/design".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
@@ -606,6 +634,7 @@ mod tests {
                 external_id: "evt-2".into(),
                 title: "Cancelled Meeting".into(),
                 notes: "".into(),
+                match_body: String::new(),
                 link: "".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
@@ -643,6 +672,7 @@ mod tests {
             external_id: "evt-1".into(),
             title: "Design Review (Moved)".into(),
             notes: "Overwrite attempt".into(),
+            match_body: String::new(),
             link: "".into(),
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
@@ -712,6 +742,7 @@ mod tests {
                 external_id: "m1".into(),
                 title: "架构评审会".into(),
                 notes: "".into(),
+                match_body: String::new(),
                 link: "".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
@@ -725,6 +756,7 @@ mod tests {
                 external_id: "m2".into(),
                 title: "[FYI] 公司分享".into(),
                 notes: "".into(),
+                match_body: String::new(),
                 link: "".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
@@ -738,6 +770,7 @@ mod tests {
                 external_id: "m3".into(),
                 title: "普通周会".into(),
                 notes: "".into(),
+                match_body: String::new(),
                 link: "".into(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
@@ -794,5 +827,69 @@ mod tests {
         let m3_after = after.iter().find(|t| t.external_id.as_deref() == Some("m3")).unwrap();
         assert!(m3_after.important && !m3_after.urgent);
         assert_eq!(m3_after.remind_before_minutes, Some(5));
+    }
+
+    #[test]
+    fn sync_rules_match_transient_body_without_polluting_notes() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO sources (id, name, source_type, enabled, config_json, created_at, updated_at)
+                 VALUES ('src-outlook', 'Outlook', 'outlook_local', 1, '{}', ?1, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let mut settings = db.get_settings().unwrap();
+        settings.sync_rules = vec![SyncRule {
+            id: "r-body".into(),
+            name: "Project Alpha Body".into(),
+            enabled: true,
+            source_id: Some("src-outlook".into()),
+            kind_filter: SyncRuleKindFilter::Meeting,
+            match_field: SyncRuleField::Notes,
+            match_mode: SyncRuleMatchMode::Contains,
+            pattern: "Project Alpha".into(),
+            quadrant: Some("Q1".into()),
+            remind_action: SyncRuleRemindAction::Minutes { minutes: 15 },
+        }];
+        db.save_settings(&settings).unwrap();
+
+        assert!(rules_need_body(&settings.sync_rules, "src-outlook"));
+        assert!(!rules_need_body(&settings.sync_rules, "src-other"));
+
+        let incoming = vec![ExternalTodo {
+            external_id: "body-1".into(),
+            title: "常规沟通".into(),
+            notes: "Room 302".into(),
+            match_body: "议题：讨论 Project Alpha 上线风险\nTeams 链接...".into(),
+            link: "".into(),
+            kind: TodoKind::Meeting,
+            schedule: Schedule::Timed {
+                start_at: now + 3600,
+                end_at: Some(now + 7200),
+            },
+            important: None,
+            urgent: None,
+        }];
+
+        SyncEngine::apply_payload(
+            &db,
+            "src-outlook",
+            SyncPayload::FullSnapshot(incoming),
+            false,
+            false,
+        )
+        .unwrap();
+
+        let todos = db.list_todos(true).unwrap();
+        assert_eq!(todos.len(), 1);
+        assert!(todos[0].important && todos[0].urgent);
+        assert_eq!(todos[0].remind_before_minutes, Some(15));
+        // Persisted notes stays clean (only Location, never polluted by Outlook body)
+        assert_eq!(todos[0].notes, "Room 302");
     }
 }

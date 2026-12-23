@@ -39,6 +39,7 @@ pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, St
         .map_err(|e| format!("Invalid body_link_regex: {e}"))
 }
 
+#[cfg(target_os = "windows")]
 const MAX_WINDOW_DAYS: i64 = 3650;
 
 fn default_poll_minutes() -> u32 {
@@ -82,7 +83,7 @@ impl TodoSource for OutlookLocalSource {
         {
             let compiled_regex = compile_body_link_regex(&self.config.body_link_regex)
                 .map_err(SourceError::Parse)?;
-            let include_body = compiled_regex.is_some();
+            let include_body = compiled_regex.is_some() || ctx.include_body;
             let window_start =
                 ctx.now_utc - self.config.window_past_days.clamp(0, MAX_WINDOW_DAYS) * 86_400;
             let window_end =
@@ -304,6 +305,7 @@ pub(crate) fn map_appointment_to_external_todo(
         external_id,
         title: title.to_string(),
         notes,
+        match_body: raw.body.clone(),
         link,
         kind,
         schedule,

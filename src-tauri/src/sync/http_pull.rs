@@ -110,6 +110,7 @@ impl ExternalTodoWire {
             external_id: self.external_id,
             title: self.title,
             notes: self.notes,
+            match_body: String::new(),
             link: self.link,
             kind: self.kind,
             schedule,
@@ -255,6 +256,7 @@ mod tests {
                 now_utc: 1_797_000_000,
                 http_client: client.clone(),
                 etag: None,
+                include_body: false,
             })
             .await
             .unwrap();
@@ -274,6 +276,7 @@ mod tests {
                 now_utc: 1_797_000_100,
                 http_client: client,
                 etag: Some("\"v1\"".into()),
+                include_body: false,
             })
             .await
             .unwrap();

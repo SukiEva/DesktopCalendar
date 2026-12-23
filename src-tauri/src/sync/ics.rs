@@ -706,6 +706,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             external_id: format!("{uid}#{start_str}"),
                             title: title.clone(),
                             notes: notes.clone(),
+                            match_body: String::new(),
                             link: link.clone(),
                             kind: TodoKind::Task,
                             schedule: Schedule::AllDay {
@@ -724,6 +725,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         external_id: uid,
                         title,
                         notes,
+                        match_body: String::new(),
                         link,
                         kind: TodoKind::Task,
                         schedule: Schedule::AllDay {
@@ -756,6 +758,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             external_id: format!("{uid}#{occ_iso}"),
                             title: title.clone(),
                             notes: notes.clone(),
+                            match_body: String::new(),
                             link: link.clone(),
                             kind: TodoKind::Meeting,
                             schedule: Schedule::Timed {
@@ -774,6 +777,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         external_id: uid,
                         title,
                         notes,
+                        match_body: String::new(),
                         link,
                         kind: TodoKind::Meeting,
                         schedule: Schedule::Timed {
