@@ -172,9 +172,12 @@ const savingPluginConfig = ref(false);
 const editOutlookBodyLinkRegex = ref('');
 const editOutlookPastDays = ref(7);
 const editOutlookFutureDays = ref(90);
+const editOutlookPollMinutes = ref(10);
 const savingOutlookConfig = ref(false);
+const editIcsUrl = ref('');
 const editIcsPastDays = ref(7);
 const editIcsFutureDays = ref(90);
+const editIcsPollMinutes = ref(15);
 const savingIcsConfig = ref(false);
 
 function clampWindowDays(val: unknown, min: number, fallback: number, max = 3650): number {
@@ -183,6 +186,10 @@ function clampWindowDays(val: unknown, min: number, fallback: number, max = 3650
     return fallback;
   }
   return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function clampPollMinutes(val: unknown, fallback: number): number {
+  return clampWindowDays(val, 1, fallback, 1440);
 }
 
 const logsSourceId = ref<string | null>(null);
@@ -308,6 +315,7 @@ function toggleConfigureOutlookSource(src: SourceView) {
   editOutlookBodyLinkRegex.value = String(src.config_json?.body_link_regex ?? '');
   editOutlookPastDays.value = Number(src.config_json?.window_past_days ?? 7);
   editOutlookFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
+  editOutlookPollMinutes.value = Number(src.config_json?.poll_interval_minutes ?? 10);
 }
 
 async function saveOutlookSourceConfig(src: SourceView) {
@@ -317,6 +325,7 @@ async function saveOutlookSourceConfig(src: SourceView) {
       id: src.id,
       config_json: {
         ...(src.config_json ?? {}),
+        poll_interval_minutes: clampPollMinutes(editOutlookPollMinutes.value, 10),
         window_past_days: clampWindowDays(editOutlookPastDays.value, 0, 7),
         window_future_days: clampWindowDays(editOutlookFutureDays.value, 1, 90),
         body_link_regex: editOutlookBodyLinkRegex.value.trim(),
@@ -339,17 +348,26 @@ function toggleConfigureIcsSource(src: SourceView) {
   }
   logsSourceId.value = null;
   configuringSourceId.value = src.id;
+  editIcsUrl.value = String(src.config_json?.url ?? '');
   editIcsPastDays.value = Number(src.config_json?.window_past_days ?? 7);
   editIcsFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
+  editIcsPollMinutes.value = Number(src.config_json?.poll_interval_minutes ?? 15);
 }
 
 async function saveIcsSourceConfig(src: SourceView) {
+  const trimmedUrl = editIcsUrl.value.trim();
+  if (!trimmedUrl.startsWith('http://') && !trimmedUrl.startsWith('https://')) {
+    showToast(t('settings.icsUrlInvalid'));
+    return;
+  }
   savingIcsConfig.value = true;
   try {
     await updateSource({
       id: src.id,
       config_json: {
         ...(src.config_json ?? {}),
+        url: trimmedUrl,
+        poll_interval_minutes: clampPollMinutes(editIcsPollMinutes.value, 15),
         window_past_days: clampWindowDays(editIcsPastDays.value, 0, 7),
         window_future_days: clampWindowDays(editIcsFutureDays.value, 1, 90),
       },
@@ -2222,7 +2240,7 @@ async function handleCheckUpdates() {
                   v-if="configuringSourceId === src.id && src.source_type === 'outlook_local'"
                   class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
                 >
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-3 gap-2">
                     <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
                       <span class="flex items-center gap-1">
                         <span>{{ t('settings.pluginWindowPast') }}</span>
@@ -2243,6 +2261,16 @@ async function handleCheckUpdates() {
                         type="number"
                         min="1"
                         max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pollIntervalLabel') }}</span>
+                      <input
+                        v-model.number="editOutlookPollMinutes"
+                        type="number"
+                        min="1"
+                        max="1440"
                         class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                       />
                     </label>
@@ -2283,7 +2311,18 @@ async function handleCheckUpdates() {
                   v-if="configuringSourceId === src.id && src.source_type === 'ics' && !isLocalImportSource(src)"
                   class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
                 >
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <div class="text-[11px] text-[var(--ink-secondary)]">
+                      {{ t('settings.icsUrlLabel') }}
+                    </div>
+                    <input
+                      v-model="editIcsUrl"
+                      type="url"
+                      :placeholder="t('settings.sourceUrlIcsPlaceholder')"
+                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
                     <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
                       <span class="flex items-center gap-1">
                         <span>{{ t('settings.pluginWindowPast') }}</span>
@@ -2304,6 +2343,16 @@ async function handleCheckUpdates() {
                         type="number"
                         min="1"
                         max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pollIntervalLabel') }}</span>
+                      <input
+                        v-model.number="editIcsPollMinutes"
+                        type="number"
+                        min="1"
+                        max="1440"
                         class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
                       />
                     </label>

@@ -127,6 +127,7 @@ struct RawEvent {
     dtstart: Option<IcsTime>,
     dtend: Option<IcsTime>,
     rrule: Option<String>,
+    exdates: Vec<IcsTime>,
 }
 
 fn extract_first_http_url(text: &str) -> Option<String> {
@@ -354,6 +355,39 @@ fn expand_rrule_timed(
                 step += 1;
             }
         }
+        "YEARLY" => {
+            let mut step = 0i64;
+            if count.is_none() && start_ts + duration_secs < window_start {
+                if let Some(win_dt) = DateTime::from_timestamp(window_start - duration_secs, 0) {
+                    let year_diff = (win_dt.year() - base_dt.year()) as i64;
+                    if year_diff > 0 {
+                        step = (year_diff / interval - 1).max(0);
+                    }
+                }
+            }
+            let mut iterations = 0usize;
+            while iterations < 400 {
+                iterations += 1;
+                let year = base_dt.year() + (step * interval) as i32;
+                if let Some(date) = NaiveDate::from_ymd_opt(year, base_dt.month(), base_dt.day()) {
+                    let cand_ndt = date.and_time(base_dt.time());
+                    let cand_ts = Utc.from_utc_datetime(&cand_ndt).timestamp();
+                    if cand_ts > max_limit {
+                        break;
+                    }
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            break;
+                        }
+                    }
+                    emitted_total += 1;
+                    if cand_ts + duration_secs >= window_start && cand_ts <= window_end {
+                        results.push((cand_ts, cand_ts + duration_secs));
+                    }
+                }
+                step += 1;
+            }
+        }
         _ => {
             if start_ts + duration_secs >= window_start && start_ts <= window_end {
                 results.push((start_ts, start_ts + duration_secs));
@@ -362,6 +396,222 @@ fn expand_rrule_timed(
     }
 
     results
+}
+
+fn expand_rrule_all_day(
+    start_d: NaiveDate,
+    span_days: i64,
+    rrule: &str,
+    win_start_date: NaiveDate,
+    win_end_date: NaiveDate,
+) -> Vec<(NaiveDate, NaiveDate)> {
+    let mut freq = "";
+    let mut interval: i64 = 1;
+    let mut count: Option<usize> = None;
+    let mut until_date: Option<NaiveDate> = None;
+    let mut byday: Vec<Weekday> = Vec::new();
+
+    for part in rrule.split(';') {
+        if let Some((k, v)) = part.split_once('=') {
+            match k.to_uppercase().as_str() {
+                "FREQ" => freq = v,
+                "INTERVAL" => interval = v.parse().unwrap_or(1).max(1),
+                "COUNT" => count = v.parse().ok(),
+                "UNTIL" => {
+                    if let Some(IcsTime::Date(d)) = parse_ics_time("VALUE=DATE", v) {
+                        until_date = Some(d);
+                    } else if let Some(IcsTime::DateTimeUtc(ts)) = parse_ics_time("", v) {
+                        if let Some(dt) = DateTime::from_timestamp(ts, 0) {
+                            until_date = Some(dt.date_naive());
+                        }
+                    }
+                }
+                "BYDAY" => {
+                    byday = v.split(',').filter_map(parse_weekday).collect();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let max_limit = until_date.map(|u| u.min(win_end_date)).unwrap_or(win_end_date);
+    let mut results = Vec::new();
+    let mut emitted_total = 0usize;
+
+    match freq.to_uppercase().as_str() {
+        "DAILY" => {
+            let mut cur = start_d;
+            if count.is_none() && cur + Duration::days(span_days) < win_start_date {
+                let diff_days = (win_start_date - Duration::days(span_days) - cur).num_days();
+                if diff_days > 0 {
+                    cur += Duration::days((diff_days / interval) * interval);
+                }
+            }
+            let mut iterations = 0usize;
+            while cur <= max_limit && iterations < 5000 {
+                iterations += 1;
+                if let Some(c) = count {
+                    if emitted_total >= c {
+                        break;
+                    }
+                }
+                emitted_total += 1;
+                let end_d = cur + Duration::days(span_days);
+                if end_d >= win_start_date && cur <= win_end_date {
+                    results.push((cur, end_d));
+                }
+                cur += Duration::days(interval);
+            }
+        }
+        "WEEKLY" => {
+            let target_days = if byday.is_empty() {
+                vec![start_d.weekday()]
+            } else {
+                byday
+            };
+            let mut week_offset = 0i64;
+            if count.is_none() && start_d + Duration::days(span_days) < win_start_date {
+                let diff_days = (win_start_date - Duration::days(span_days) - start_d).num_days();
+                let skip = diff_days / (interval * 7);
+                week_offset = (skip - 1).max(0);
+            }
+            let mut iterations = 0usize;
+            while iterations < 2000 {
+                iterations += 1;
+                let week_start = start_d + Duration::weeks(week_offset * interval);
+                let monday_offset = week_start.weekday().num_days_from_monday() as i64;
+                let week_monday = week_start - Duration::days(monday_offset);
+
+                let mut any_before_limit = false;
+                for wd in &target_days {
+                    let cand = week_monday + Duration::days(wd.num_days_from_monday() as i64);
+                    if cand < start_d || cand > max_limit {
+                        continue;
+                    }
+                    any_before_limit = true;
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            return results;
+                        }
+                    }
+                    emitted_total += 1;
+                    let end_d = cand + Duration::days(span_days);
+                    if end_d >= win_start_date && cand <= win_end_date {
+                        results.push((cand, end_d));
+                    }
+                }
+                if !any_before_limit && week_monday > max_limit {
+                    break;
+                }
+                week_offset += 1;
+            }
+        }
+        "MONTHLY" => {
+            let mut step = 0i64;
+            if count.is_none() && start_d + Duration::days(span_days) < win_start_date {
+                let target_start = win_start_date - Duration::days(span_days);
+                let month_diff = (target_start.year() - start_d.year()) as i64 * 12
+                    + (target_start.month0() as i64 - start_d.month0() as i64);
+                if month_diff > 0 {
+                    step = (month_diff / interval - 1).max(0);
+                }
+            }
+            let mut iterations = 0usize;
+            while iterations < 1200 {
+                iterations += 1;
+                let total_months =
+                    (start_d.year() * 12 + (start_d.month0() as i32)) + (step * interval) as i32;
+                let year = total_months.div_euclid(12);
+                let month = (total_months.rem_euclid(12) + 1) as u32;
+                if let Some(cand) = NaiveDate::from_ymd_opt(year, month, start_d.day()) {
+                    if cand > max_limit {
+                        break;
+                    }
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            break;
+                        }
+                    }
+                    emitted_total += 1;
+                    let end_d = cand + Duration::days(span_days);
+                    if end_d >= win_start_date && cand <= win_end_date {
+                        results.push((cand, end_d));
+                    }
+                }
+                step += 1;
+            }
+        }
+        "YEARLY" => {
+            let mut step = 0i64;
+            if count.is_none() && start_d + Duration::days(span_days) < win_start_date {
+                let target_start = win_start_date - Duration::days(span_days);
+                let year_diff = (target_start.year() - start_d.year()) as i64;
+                if year_diff > 0 {
+                    step = (year_diff / interval - 1).max(0);
+                }
+            }
+            let mut iterations = 0usize;
+            while iterations < 400 {
+                iterations += 1;
+                let year = start_d.year() + (step * interval) as i32;
+                if let Some(cand) = NaiveDate::from_ymd_opt(year, start_d.month(), start_d.day()) {
+                    if cand > max_limit {
+                        break;
+                    }
+                    if let Some(c) = count {
+                        if emitted_total >= c {
+                            break;
+                        }
+                    }
+                    emitted_total += 1;
+                    let end_d = cand + Duration::days(span_days);
+                    if end_d >= win_start_date && cand <= win_end_date {
+                        results.push((cand, end_d));
+                    }
+                }
+                step += 1;
+            }
+        }
+        _ => {
+            let end_d = start_d + Duration::days(span_days);
+            if end_d >= win_start_date && start_d <= win_end_date {
+                results.push((start_d, end_d));
+            }
+        }
+    }
+
+    results
+}
+
+fn is_excluded_timed(occ_start: i64, exdates: &[IcsTime]) -> bool {
+    if exdates.is_empty() {
+        return false;
+    }
+    let occ_utc_date = DateTime::from_timestamp(occ_start, 0).map(|d| d.date_naive());
+    let occ_local_date = Local.timestamp_opt(occ_start, 0).single().map(|d| d.date_naive());
+    exdates.iter().any(|ex| match ex {
+        IcsTime::DateTimeUtc(ts) => (occ_start - *ts).abs() < 60,
+        IcsTime::Date(d) => occ_local_date == Some(*d) || occ_utc_date == Some(*d),
+    })
+}
+
+fn is_excluded_all_day(occ_start_d: NaiveDate, exdates: &[IcsTime]) -> bool {
+    if exdates.is_empty() {
+        return false;
+    }
+    exdates.iter().any(|ex| match ex {
+        IcsTime::Date(d) => *d == occ_start_d,
+        IcsTime::DateTimeUtc(ts) => {
+            Local
+                .timestamp_opt(*ts, 0)
+                .single()
+                .map(|dt| dt.date_naive() == occ_start_d)
+                .unwrap_or(false)
+                || DateTime::from_timestamp(*ts, 0)
+                    .map(|dt| dt.date_naive() == occ_start_d)
+                    .unwrap_or(false)
+        }
+    })
 }
 
 pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) -> Vec<ExternalTodo> {
@@ -396,6 +646,16 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
             "DTSTART" => ev.dtstart = parse_ics_time(params, val),
             "DTEND" => ev.dtend = parse_ics_time(params, val),
             "RRULE" => ev.rrule = Some(val.trim().to_string()),
+            "EXDATE" => {
+                for token in val.split(',') {
+                    let trimmed = token.trim();
+                    if !trimmed.is_empty() {
+                        if let Some(ex) = parse_ics_time(params, trimmed) {
+                            ev.exdates.push(ex);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -433,7 +693,33 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                     Some(IcsTime::Date(e)) if e > start_d => e - Duration::days(1),
                     _ => start_d,
                 };
-                if end_d >= win_start_date && start_d <= win_end_date {
+                let span_days = (end_d - start_d).num_days().max(0);
+                if let Some(rrule) = ev.rrule {
+                    for (occ_start_d, occ_end_d) in
+                        expand_rrule_all_day(start_d, span_days, &rrule, win_start_date, win_end_date)
+                    {
+                        if is_excluded_all_day(occ_start_d, &ev.exdates) {
+                            continue;
+                        }
+                        let start_str = occ_start_d.format("%Y-%m-%d").to_string();
+                        todos.push(ExternalTodo {
+                            external_id: format!("{uid}#{start_str}"),
+                            title: title.clone(),
+                            notes: notes.clone(),
+                            link: link.clone(),
+                            kind: TodoKind::Task,
+                            schedule: Schedule::AllDay {
+                                start_date: start_str,
+                                end_date: occ_end_d.format("%Y-%m-%d").to_string(),
+                            },
+                            important: None,
+                            urgent: None,
+                        });
+                    }
+                } else if end_d >= win_start_date
+                    && start_d <= win_end_date
+                    && !is_excluded_all_day(start_d, &ev.exdates)
+                {
                     todos.push(ExternalTodo {
                         external_id: uid,
                         title,
@@ -460,6 +746,9 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                     for (occ_start, occ_end) in
                         expand_rrule_timed(start_ts, duration, &rrule, window_start, window_end)
                     {
+                        if is_excluded_timed(occ_start, &ev.exdates) {
+                            continue;
+                        }
                         let occ_iso = DateTime::from_timestamp(occ_start, 0)
                             .map(|d| d.to_rfc3339())
                             .unwrap_or_else(|| occ_start.to_string());
@@ -477,7 +766,10 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             urgent: None,
                         });
                     }
-                } else if end_ts >= window_start && start_ts <= window_end {
+                } else if end_ts >= window_start
+                    && start_ts <= window_end
+                    && !is_excluded_timed(start_ts, &ev.exdates)
+                {
                     todos.push(ExternalTodo {
                         external_id: uid,
                         title,
@@ -581,5 +873,54 @@ END:VCALENDAR\r\n";
         // December 2026 has 4 Mondays (7, 14, 21, 28) and 1 occurrence on the 15th
         assert_eq!(weekly_count, 4);
         assert_eq!(monthly_count, 1);
+    }
+
+    #[test]
+    fn supports_exdate_and_yearly_recurrence_for_timed_and_all_day() {
+        let sample = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:weekly-ex\r\n\
+SUMMARY:Weekly Sync\r\n\
+DTSTART:20261207T020000Z\r\n\
+DTEND:20261207T023000Z\r\n\
+RRULE:FREQ=WEEKLY;COUNT=4\r\n\
+EXDATE:20261214T020000Z,20261228T020000Z\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:yearly-bday\r\n\
+SUMMARY:Team Anniversary\r\n\
+DTSTART;VALUE=DATE:20151225\r\n\
+DTEND;VALUE=DATE:20151226\r\n\
+RRULE:FREQ=YEARLY\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:yearly-timed\r\n\
+SUMMARY:Annual Review\r\n\
+DTSTART:20201220T090000Z\r\n\
+DTEND:20201220T100000Z\r\n\
+RRULE:FREQ=YEARLY\r\n\
+EXDATE:20261220T090000Z\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let win_start = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap().timestamp();
+        let win_end = Utc.with_ymd_and_hms(2026, 12, 31, 23, 59, 59).unwrap().timestamp();
+        let items = parse_ics_to_todos(sample, win_start, win_end);
+
+        // Weekly Sync: 4 occurrences minus 2 EXDATEs = 2
+        assert_eq!(items.iter().filter(|i| i.title == "Weekly Sync").count(), 2);
+        // Yearly all-day anniversary appears on 2026-12-25
+        let bday = items.iter().find(|i| i.title == "Team Anniversary").unwrap();
+        assert_eq!(
+            bday.schedule,
+            Schedule::AllDay {
+                start_date: "2026-12-25".into(),
+                end_date: "2026-12-25".into(),
+            }
+        );
+        // Yearly timed review on 2026-12-20 is excluded by EXDATE
+        assert!(items.iter().all(|i| i.title != "Annual Review"));
     }
 }

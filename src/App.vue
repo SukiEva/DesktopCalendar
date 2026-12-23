@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   Sun,
   Unlock,
+  Video,
   X,
 } from 'lucide-vue-next';
 import QuadrantView from '@/components/QuadrantView.vue';
@@ -99,9 +100,16 @@ function pushInAppReminder(payload: ReminderNotificationPayload) {
     ...activeReminders.value.filter((r) => r.id !== payload.id),
     payload,
   ].slice(-3);
+  const autoDismissMs = payload.kind === 'meeting' && payload.link ? 60_000 : 15_000;
   window.setTimeout(() => {
     activeReminders.value = activeReminders.value.filter((r) => r.id !== payload.id);
-  }, 15000);
+  }, autoDismissMs);
+}
+
+function handleReminderAction(item: ReminderNotificationPayload) {
+  if (!item.link) return;
+  void openExternalUrl(item.link);
+  dismissReminder(item.id);
 }
 
 function dismissReminder(id: string) {
@@ -831,7 +839,8 @@ function toggleRightCollapse() {
         <div
           class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]"
         >
-          <Bell class="h-3.5 w-3.5" />
+          <Video v-if="item.kind === 'meeting'" class="h-3.5 w-3.5" />
+          <Bell v-else class="h-3.5 w-3.5" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="font-semibold text-[var(--ink-strong)]">{{ item.title }}</div>
@@ -842,10 +851,11 @@ function toggleRightCollapse() {
             v-if="item.link"
             type="button"
             class="mt-2 inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[var(--accent-hover)]"
-            @click="openExternalUrl(item.link)"
+            @click="handleReminderAction(item)"
           >
-            <ExternalLink class="h-3 w-3" />
-            <span>{{ t('reminder.openLink') }}</span>
+            <Video v-if="item.kind === 'meeting'" class="h-3 w-3" />
+            <ExternalLink v-else class="h-3 w-3" />
+            <span>{{ item.kind === 'meeting' ? t('reminder.joinMeeting') : t('reminder.openLink') }}</span>
           </button>
         </div>
         <button
