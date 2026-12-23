@@ -1318,17 +1318,18 @@ async function handleCheckUpdates() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
-    :style="{ backgroundColor: 'var(--overlay-bg)' }"
-    @click.self="emit('close')"
-  >
-    <!-- Fixed-size modern sidebar settings modal (680 x 500, never resizes across tabs) -->
+  <Transition name="modal-fade">
     <div
-      data-settings-dialog="true"
-      class="flex h-[500px] max-h-[88vh] w-[680px] max-w-[94vw] overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+      v-if="open"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      :style="{ backgroundColor: 'var(--overlay-bg)' }"
+      @click.self="emit('close')"
     >
+      <!-- Fixed-size modern sidebar settings modal (680 x 500, never resizes across tabs) -->
+      <div
+        data-settings-dialog="true"
+        class="modal-panel flex h-[500px] max-h-[88vh] w-[680px] max-w-[94vw] overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+      >
       <!-- Left Sidebar Navigation -->
       <aside class="flex w-44 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] p-3">
         <div class="mb-3 px-2 pt-1">
@@ -3357,4 +3358,5 @@ async function handleCheckUpdates() {
       </div>
     </div>
   </div>
+  </Transition>
 </template>

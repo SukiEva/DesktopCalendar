@@ -5,6 +5,7 @@ import {
   Bell,
   Calendar,
   Clock,
+  Droplets,
   ExternalLink,
   FileText,
   LayoutGrid,
@@ -96,6 +97,8 @@ const todoModal = ref<TodoModalState>(null);
 const sourcesOpen = ref(false);
 const sourcesInitialTab = ref<'general' | 'appearance' | 'reminders' | 'sources' | 'plugins' | 'push' | 'about' | undefined>(undefined);
 const reportOpen = ref(false);
+const opacityPopoverOpen = ref(false);
+const opacityControlRef = ref<HTMLElement | null>(null);
 const postponingOverdue = ref(false);
 const nowSec = ref(Math.floor(Date.now() / 1000));
 let nowTickTimer: number | null = null;
@@ -340,6 +343,13 @@ async function handlePostponeOverdueToToday() {
   }
 }
 
+function handleOutsideOpacityClick(e: MouseEvent) {
+  if (!opacityPopoverOpen.value) return;
+  if (opacityControlRef.value && !opacityControlRef.value.contains(e.target as Node)) {
+    opacityPopoverOpen.value = false;
+  }
+}
+
 function resetFilters() {
   kindFilter.value = 'all';
   sourceFilter.value = 'default';
@@ -391,6 +401,7 @@ onMounted(async () => {
     nowSec.value = Math.floor(Date.now() / 1000);
   }, 30_000);
   window.addEventListener('keydown', handleGlobalKeydown);
+  window.addEventListener('mousedown', handleOutsideOpacityClick);
 
   locked.value = settings.window.locked;
   opacity.value = settings.window.opacity;
@@ -430,6 +441,7 @@ onUnmounted(() => {
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
   if (nowTickTimer !== null) window.clearInterval(nowTickTimer);
   window.removeEventListener('keydown', handleGlobalKeydown);
+  window.removeEventListener('mousedown', handleOutsideOpacityClick);
 });
 
 function selectThemeMode(next: ThemeMode) {
@@ -665,7 +677,7 @@ function toggleRightCollapse() {
         <!-- Next Meeting Countdown Pill -->
         <div
           v-if="nextMeetingInfo"
-          class="hidden max-w-[260px] items-center gap-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] lg:flex"
+          class="hidden max-w-[280px] items-center gap-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] md:flex"
         >
           <button
             type="button"
@@ -699,22 +711,45 @@ function toggleRightCollapse() {
         </div>
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-        <label
-          class="flex items-center gap-1.5 text-[11px]"
-          :title="t('app.opacityTitle', { pct: Math.round(opacity * 100) })"
-        >
-          <span>{{ t('app.opacity') }}</span>
-          <input
-            type="range"
-            min="0.2"
-            max="1"
-            step="0.02"
-            :value="opacity"
-            class="h-1 w-14 cursor-pointer accent-[var(--accent)]"
-            @input="handleOpacityChange"
-          />
-        </label>
+      <div class="flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+        <!-- Compact Opacity Popover Trigger -->
+        <div ref="opacityControlRef" class="relative">
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] transition"
+            :class="
+              opacityPopoverOpen
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]'
+            "
+            :title="t('app.opacityTitle', { pct: Math.round(opacity * 100) })"
+            @click="opacityPopoverOpen = !opacityPopoverOpen"
+          >
+            <Droplets class="h-3.5 w-3.5" />
+            <span class="tabular-nums hidden text-[10px] font-medium sm:inline">{{ Math.round(opacity * 100) }}%</span>
+          </button>
+
+          <Transition name="popover-pop">
+            <div
+              v-if="opacityPopoverOpen"
+              class="absolute top-full right-0 z-40 mt-1.5 flex w-44 items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2.5 shadow-xl"
+            >
+              <span class="shrink-0 text-[11px] font-medium text-[var(--ink-secondary)]">{{ t('app.opacity') }}</span>
+              <input
+                type="range"
+                min="0.2"
+                max="1"
+                step="0.02"
+                :value="opacity"
+                class="h-1 flex-1 cursor-pointer accent-[var(--accent)]"
+                @input="handleOpacityChange"
+              />
+              <span class="tabular-nums w-8 shrink-0 text-right text-[10px] font-medium text-[var(--ink-muted)]">
+                {{ Math.round(opacity * 100) }}%
+              </span>
+            </div>
+          </Transition>
+        </div>
 
         <button
           type="button"
@@ -1030,8 +1065,9 @@ function toggleRightCollapse() {
     />
 
     <!-- In-App Reminder Banner Stack (fallback & complement to OS Toast) -->
-    <div
-      v-if="activeReminders.length > 0"
+    <TransitionGroup
+      tag="div"
+      name="toast-slide"
       class="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
     >
       <div
@@ -1069,6 +1105,6 @@ function toggleRightCollapse() {
           <X class="h-3.5 w-3.5" />
         </button>
       </div>
-    </div>
+    </TransitionGroup>
   </div>
 </template>

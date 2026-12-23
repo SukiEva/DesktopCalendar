@@ -798,6 +798,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         <button
           type="button"
           class="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface)] hover:text-[var(--ink-strong)]"
+          :title="`${t('calendar.today')} (T)`"
           @click="goToday"
         >
           {{ t('calendar.today') }}
@@ -814,6 +815,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
+            :title="`${t('calendar.month')} (1 / M)`"
             @click="emit('update:mode', 'month')"
           >
             {{ t('calendar.month') }}
@@ -826,6 +828,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
+            :title="`${t('calendar.week')} (2 / W)`"
             @click="emit('update:mode', 'week')"
           >
             {{ t('calendar.week') }}
@@ -838,6 +841,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
+            :title="`${t('calendar.threeDay')} (3)`"
             @click="emit('update:mode', 'three_day')"
           >
             {{ t('calendar.threeDay') }}
@@ -850,6 +854,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 ? 'bg-[var(--surface)] text-[var(--ink-strong)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                 : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
             "
+            :title="`${t('calendar.day')} (4 / D)`"
             @click="emit('update:mode', 'day')"
           >
             {{ t('calendar.day') }}
@@ -860,6 +865,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           <button
             type="button"
             class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+            title="←"
             @click="stepPeriod(-1)"
           >
             <ChevronLeft class="h-4 w-4" />
@@ -867,6 +873,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           <button
             type="button"
             class="rounded-lg p-1 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+            title="→"
             @click="stepPeriod(1)"
           >
             <ChevronRight class="h-4 w-4" />
@@ -1033,6 +1040,44 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
       v-else-if="mode === 'week' || mode === 'three_day'"
       class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)]"
     >
+      <!-- Row 1: Pure Date Header (auto-heights cleanly at any font size) -->
+      <div
+        class="grid shrink-0 border-b border-[var(--border-grid)] bg-[var(--surface-muted)]"
+        :class="
+          mode === 'three_day'
+            ? 'grid-cols-[46px_repeat(3,minmax(0,1fr))]'
+            : 'grid-cols-[46px_repeat(7,minmax(0,1fr))]'
+        "
+      >
+        <div class="border-r border-[var(--border)]" />
+        <div
+          v-for="day in multiDays"
+          :key="`hdr-${day.dateStr}`"
+          class="group flex min-w-0 items-start justify-between gap-0.5 border-r border-[var(--border)] px-1.5 py-1 last:border-r-0"
+          :class="day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : ''"
+        >
+          <button
+            type="button"
+            class="min-w-0 text-left leading-tight transition hover:opacity-80"
+            :class="day.dateStr === todayStr ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'"
+            :title="t('calendar.jumpDay')"
+            @click="jumpToDayView(day.dateStr)"
+          >
+            <div class="text-[10px] font-medium opacity-80">{{ day.weekday }}</div>
+            <div class="tabular-nums text-[11px] font-semibold">{{ day.dayNum }}</div>
+          </button>
+          <button
+            type="button"
+            class="shrink-0 rounded-md p-0.5 text-[var(--ink-muted)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
+            :title="t('calendar.addAllDay')"
+            @click="openCreateOnDate(day.dateStr)"
+          >
+            <Plus class="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2: All-Day & Continuous Multi-Day Spanning Strip (immune to font scaling) -->
       <div
         class="relative grid shrink-0 border-b border-[var(--border)] bg-[var(--surface-muted)]"
         :class="
@@ -1041,13 +1086,13 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             : 'grid-cols-[46px_repeat(7,minmax(0,1fr))]'
         "
       >
-        <div class="flex items-center justify-center border-r border-[var(--border)] text-[10px] font-medium text-[var(--ink-muted)]">
+        <div class="flex items-center justify-center border-r border-[var(--border)] py-1 text-[10px] font-medium text-[var(--ink-muted)]">
           {{ t('calendar.allDay') }}
         </div>
         <div
           v-for="(day, colIdx) in multiDays"
           :key="day.dateStr"
-          class="group flex min-w-0 flex-col overflow-hidden border-r border-[var(--border)] p-1 last:border-r-0"
+          class="flex min-h-[26px] min-w-0 flex-col overflow-hidden border-r border-[var(--border)] px-1 py-1 last:border-r-0"
           :class="[
             day.dateStr === todayStr ? 'bg-[var(--today-bg)]' : '',
             dragOverKey === `allday-${day.dateStr}` ? 'ring-2 ring-inset ring-[var(--accent)]' : '',
@@ -1056,27 +1101,6 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           @dragleave="onTargetDragLeave($event, `allday-${day.dateStr}`)"
           @drop.prevent="onDropDate($event, day.dateStr)"
         >
-          <div class="mb-1 flex items-start justify-between gap-0.5">
-            <button
-              type="button"
-              class="min-w-0 text-left leading-tight transition hover:opacity-80"
-              :class="day.dateStr === todayStr ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'"
-              :title="t('calendar.jumpDay')"
-              @click="jumpToDayView(day.dateStr)"
-            >
-              <div class="text-[10px] font-medium opacity-80">{{ day.weekday }}</div>
-              <div class="tabular-nums text-[11px] font-semibold">{{ day.dayNum }}</div>
-            </button>
-            <button
-              type="button"
-              class="shrink-0 rounded-md p-0.5 text-[var(--ink-muted)] opacity-0 transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:opacity-100"
-              :title="t('calendar.addAllDay')"
-              @click="openCreateOnDate(day.dateStr)"
-            >
-              <Plus class="h-3 w-3" />
-            </button>
-          </div>
-
           <!-- Reserve vertical space for continuous multi-day spanning bars -->
           <div
             v-if="reservedLanesForColumn(multiDaySpans.spans, colIdx) > 0"
@@ -1117,10 +1141,10 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
           </div>
         </div>
 
-        <!-- Continuous Multi-Day Spanning Bars Overlay for Week & 3-Day -->
+        <!-- Continuous Multi-Day Spanning Bars Overlay (anchored cleanly at top of all-day strip) -->
         <div
           v-if="multiDaySpans.spans.length > 0"
-          class="pointer-events-none absolute top-[35px] right-0 left-[46px] z-10"
+          class="pointer-events-none absolute top-[4px] right-0 left-[46px] z-10"
         >
           <div
             v-for="bar in multiDaySpans.spans"

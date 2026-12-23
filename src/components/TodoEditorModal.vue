@@ -335,14 +335,15 @@ function handleKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div
-    v-if="state"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
-    :style="{ backgroundColor: 'var(--overlay-bg)' }"
-    @click.self="emit('close')"
-    @keydown="handleKeydown"
-  >
-    <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
+  <Transition name="modal-fade">
+    <div
+      v-if="state"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      :style="{ backgroundColor: 'var(--overlay-bg)' }"
+      @click.self="emit('close')"
+      @keydown="handleKeydown"
+    >
+      <div class="modal-panel max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-[var(--ink)] shadow-2xl">
       <header class="mb-4 flex items-center justify-between border-b border-[var(--border)] pb-3">
         <div class="flex items-center gap-2">
           <Video v-if="kind === 'meeting'" class="h-4 w-4 text-[var(--accent)]" />
@@ -726,4 +727,5 @@ function handleKeydown(e: KeyboardEvent) {
       </form>
     </div>
   </div>
+  </Transition>
 </template>

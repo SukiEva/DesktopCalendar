@@ -207,15 +207,16 @@ async function handleCopy() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
-    :style="{ backgroundColor: 'var(--overlay-bg)' }"
-    @click.self="emit('close')"
-  >
+  <Transition name="modal-fade">
     <div
-      class="flex h-[520px] max-h-[88vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+      v-if="open"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      :style="{ backgroundColor: 'var(--overlay-bg)' }"
+      @click.self="emit('close')"
     >
+      <div
+        class="modal-panel flex h-[520px] max-h-[88vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+      >
       <header class="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
         <div class="flex items-center gap-2">
           <div class="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -362,4 +363,5 @@ async function handleCopy() {
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
