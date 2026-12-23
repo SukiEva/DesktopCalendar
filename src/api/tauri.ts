@@ -77,7 +77,7 @@ let previewSources: SourceView[] = [
       url: 'https://outlook.office365.com/owa/calendar/example/calendar.ics',
       poll_interval_minutes: 15,
       window_past_days: 7,
-      window_future_days: 30,
+      window_future_days: 90,
       default_important: false,
       default_urgent: false,
     },

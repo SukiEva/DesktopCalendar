@@ -568,13 +568,15 @@ mod win_com {
             // Narrow the COM collection to the target time window before iterating so old
             // historical appointments do not exhaust MAX_SCAN_ITEMS. Fall back to the full
             // collection if Restrict fails on a particular Outlook/locale configuration.
-            let scan_items = build_outlook_restrict_filter(window_start, window_end)
-                .and_then(|filter| {
+            let (scan_items, used_restrict) =
+                match build_outlook_restrict_filter(window_start, window_end).and_then(|filter| {
                     invoke_method(&items, "Restrict", vec![VARIANT::from(BSTR::from(filter))])
                         .ok()
                         .and_then(|v| variant_as_dispatch(&v))
-                })
-                .unwrap_or(items);
+                }) {
+                    Some(restricted) => (restricted, true),
+                    None => (items, false),
+                };
 
             let mut out = Vec::new();
             let mut scanned = 0usize;
@@ -598,11 +600,14 @@ mod win_com {
                         ole_date_to_local_timestamp(s_ole),
                         ole_date_to_local_timestamp(e_ole),
                     ) {
-                        // Because items are sorted ascending by Start, once we pass window_end we can stop
+                        // Only early-break when scanning the full sorted collection; Restrict()
+                        // collections are not guaranteed to stay strictly sorted with recurrence
+                        // exceptions, so skip out-of-window padded items instead of stopping early.
                         if s_ts > window_end {
-                            break;
-                        }
-                        if e_ts >= window_start {
+                            if !used_restrict {
+                                break;
+                            }
+                        } else if e_ts >= window_start {
                             let subject = get_prop(&item, "Subject")
                                 .map(|v| variant_as_string(&v))
                                 .unwrap_or_default();

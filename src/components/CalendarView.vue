@@ -909,6 +909,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 isProjectedTodo(todo) ? 'border border-dashed border-current/35 opacity-70' : '',
               ]"
               @dragstart="!isProjectedTodo(todo) && onDragStart($event, todo)"
+              @dragend="onDragEnd"
               @click="openCalendarTodo(todo)"
             >
               <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
@@ -1070,6 +1071,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               isProjectedTodo(todo) ? 'border border-dashed border-current/35 opacity-70' : '',
             ]"
             @dragstart="!isProjectedTodo(todo) && onDragStart($event, todo)"
+            @dragend="onDragEnd"
             @click="openCalendarTodo(todo)"
           >
             <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />

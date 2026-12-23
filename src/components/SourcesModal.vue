@@ -177,9 +177,12 @@ const editIcsPastDays = ref(7);
 const editIcsFutureDays = ref(90);
 const savingIcsConfig = ref(false);
 
-function clampWindowDays(val: number, min: number, max = 3650): number {
-  if (!Number.isFinite(val)) return min;
-  return Math.min(max, Math.max(min, Math.round(val)));
+function clampWindowDays(val: unknown, min: number, fallback: number, max = 3650): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (val === '' || val === null || val === undefined || !Number.isFinite(num)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(num)));
 }
 
 const logsSourceId = ref<string | null>(null);
@@ -314,8 +317,8 @@ async function saveOutlookSourceConfig(src: SourceView) {
       id: src.id,
       config_json: {
         ...(src.config_json ?? {}),
-        window_past_days: clampWindowDays(editOutlookPastDays.value, 0),
-        window_future_days: clampWindowDays(editOutlookFutureDays.value, 1),
+        window_past_days: clampWindowDays(editOutlookPastDays.value, 0, 7),
+        window_future_days: clampWindowDays(editOutlookFutureDays.value, 1, 90),
         body_link_regex: editOutlookBodyLinkRegex.value.trim(),
       },
     });
@@ -347,8 +350,8 @@ async function saveIcsSourceConfig(src: SourceView) {
       id: src.id,
       config_json: {
         ...(src.config_json ?? {}),
-        window_past_days: clampWindowDays(editIcsPastDays.value, 0),
-        window_future_days: clampWindowDays(editIcsFutureDays.value, 1),
+        window_past_days: clampWindowDays(editIcsPastDays.value, 0, 7),
+        window_future_days: clampWindowDays(editIcsFutureDays.value, 1, 90),
       },
     });
     configuringSourceId.value = null;
@@ -710,8 +713,8 @@ async function handleAddSource() {
       ? {
           url: newUrl.value.trim(),
           poll_interval_minutes: newPollMinutes.value,
-          window_past_days: clampWindowDays(newWindowPastDays.value, 0),
-          window_future_days: clampWindowDays(newWindowFutureDays.value, 1),
+          window_past_days: clampWindowDays(newWindowPastDays.value, 0, 7),
+          window_future_days: clampWindowDays(newWindowFutureDays.value, 1, 90),
           default_important: false,
           default_urgent: false,
           show_in_todos: false,
@@ -719,8 +722,8 @@ async function handleAddSource() {
       : newType.value === 'outlook_local'
         ? {
             poll_interval_minutes: newPollMinutes.value,
-            window_past_days: clampWindowDays(newWindowPastDays.value, 0),
-            window_future_days: clampWindowDays(newWindowFutureDays.value, 1),
+            window_past_days: clampWindowDays(newWindowPastDays.value, 0, 7),
+            window_future_days: clampWindowDays(newWindowFutureDays.value, 1, 90),
             exclude_declined: true,
             body_link_regex: newOutlookBodyLinkRegex.value.trim(),
             default_important: false,

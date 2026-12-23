@@ -249,8 +249,17 @@ fn expand_rrule_timed(
 
     match freq.to_uppercase().as_str() {
         "DAILY" => {
+            let step_secs = interval * 86_400;
             let mut cur = start_ts;
-            while cur <= max_limit {
+            if count.is_none() && cur + duration_secs < window_start {
+                let skip = (window_start - duration_secs - cur) / step_secs;
+                if skip > 0 {
+                    cur = cur.saturating_add(skip * step_secs);
+                }
+            }
+            let mut iterations = 0usize;
+            while cur <= max_limit && iterations < 5000 {
+                iterations += 1;
                 if let Some(c) = count {
                     if emitted_total >= c {
                         break;
@@ -260,7 +269,7 @@ fn expand_rrule_timed(
                 if cur + duration_secs >= window_start && cur <= window_end {
                     results.push((cur, cur + duration_secs));
                 }
-                cur += interval * 86_400;
+                cur += step_secs;
             }
         }
         "WEEKLY" => {
@@ -270,8 +279,14 @@ fn expand_rrule_timed(
                 byday
             };
             let mut week_offset = 0i64;
-            let max_weeks = 520;
-            while week_offset < max_weeks {
+            if count.is_none() && start_ts + duration_secs < window_start {
+                let week_step_secs = interval * 7 * 86_400;
+                let skip = (window_start - duration_secs - start_ts) / week_step_secs;
+                week_offset = (skip - 1).max(0);
+            }
+            let mut iterations = 0usize;
+            while iterations < 2000 {
+                iterations += 1;
                 let week_start_dt = base_dt + Duration::weeks(week_offset * interval);
                 let monday_offset = week_start_dt.weekday().num_days_from_monday() as i64;
                 let week_monday = week_start_dt - Duration::days(monday_offset);
@@ -305,7 +320,18 @@ fn expand_rrule_timed(
         }
         "MONTHLY" => {
             let mut step = 0i64;
-            while step < 240 {
+            if count.is_none() && start_ts + duration_secs < window_start {
+                if let Some(win_dt) = DateTime::from_timestamp(window_start - duration_secs, 0) {
+                    let month_diff = (win_dt.year() - base_dt.year()) as i64 * 12
+                        + (win_dt.month0() as i64 - base_dt.month0() as i64);
+                    if month_diff > 0 {
+                        step = (month_diff / interval - 1).max(0);
+                    }
+                }
+            }
+            let mut iterations = 0usize;
+            while iterations < 1200 {
+                iterations += 1;
                 let total_months = (base_dt.year() * 12 + (base_dt.month0() as i32)) + (step * interval) as i32;
                 let year = total_months.div_euclid(12);
                 let month = (total_months.rem_euclid(12) + 1) as u32;
@@ -523,5 +549,37 @@ END:VCALENDAR\r\n";
                 end_date: "2026-12-16".into(), // exclusive 17 -> inclusive 16
             }
         );
+    }
+
+    #[test]
+    fn expands_long_running_weekly_and_monthly_rrule_without_truncation() {
+        let sample = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:old-weekly\r\n\
+SUMMARY:Legacy Weekly\r\n\
+DTSTART:20100104T090000Z\r\n\
+DTEND:20100104T100000Z\r\n\
+RRULE:FREQ=WEEKLY;BYDAY=MO\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:old-monthly\r\n\
+SUMMARY:Legacy Monthly\r\n\
+DTSTART:20000115T080000Z\r\n\
+DTEND:20000115T090000Z\r\n\
+RRULE:FREQ=MONTHLY\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let win_start = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap().timestamp();
+        let win_end = Utc.with_ymd_and_hms(2026, 12, 31, 23, 59, 59).unwrap().timestamp();
+        let items = parse_ics_to_todos(sample, win_start, win_end);
+
+        let weekly_count = items.iter().filter(|i| i.title == "Legacy Weekly").count();
+        let monthly_count = items.iter().filter(|i| i.title == "Legacy Monthly").count();
+        // December 2026 has 4 Mondays (7, 14, 21, 28) and 1 occurrence on the 15th
+        assert_eq!(weekly_count, 4);
+        assert_eq!(monthly_count, 1);
     }
 }
