@@ -27,6 +27,8 @@ pub struct IcsConfig {
     pub default_urgent: bool,
 }
 
+const MAX_WINDOW_DAYS: i64 = 3650;
+
 fn default_poll_minutes() -> u32 {
     15
 }
@@ -34,7 +36,7 @@ fn default_past_days() -> i64 {
     7
 }
 fn default_future_days() -> i64 {
-    30
+    90
 }
 
 pub struct IcsSource {
@@ -94,8 +96,10 @@ impl TodoSource for IcsSource {
         let todos = if crate::sync::hol::looks_like_hol(&self.config.url, &body) {
             crate::sync::hol::parse_hol_to_todos(&body)
         } else {
-            let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
-            let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
+            let window_start =
+                ctx.now_utc - self.config.window_past_days.clamp(0, MAX_WINDOW_DAYS) * 86_400;
+            let window_end =
+                ctx.now_utc + self.config.window_future_days.clamp(1, MAX_WINDOW_DAYS) * 86_400;
             parse_ics_to_todos(&body, window_start, window_end)
         };
 

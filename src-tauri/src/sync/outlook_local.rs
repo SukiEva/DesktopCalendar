@@ -39,6 +39,8 @@ pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, St
         .map_err(|e| format!("Invalid body_link_regex: {e}"))
 }
 
+const MAX_WINDOW_DAYS: i64 = 3650;
+
 fn default_poll_minutes() -> u32 {
     10
 }
@@ -46,7 +48,7 @@ fn default_past_days() -> i64 {
     7
 }
 fn default_future_days() -> i64 {
-    30
+    90
 }
 fn default_true() -> bool {
     true
@@ -81,8 +83,10 @@ impl TodoSource for OutlookLocalSource {
             let compiled_regex = compile_body_link_regex(&self.config.body_link_regex)
                 .map_err(SourceError::Parse)?;
             let include_body = compiled_regex.is_some();
-            let window_start = ctx.now_utc - self.config.window_past_days.max(0) * 86_400;
-            let window_end = ctx.now_utc + self.config.window_future_days.max(1) * 86_400;
+            let window_start =
+                ctx.now_utc - self.config.window_past_days.clamp(0, MAX_WINDOW_DAYS) * 86_400;
+            let window_end =
+                ctx.now_utc + self.config.window_future_days.clamp(1, MAX_WINDOW_DAYS) * 86_400;
             let exclude_declined = self.config.exclude_declined;
             let raw_items = tokio::task::spawn_blocking(move || {
                 win_com::fetch_calendar_appointments(window_start, window_end, include_body)
@@ -308,6 +312,24 @@ pub(crate) fn map_appointment_to_external_todo(
     })
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn format_outlook_jet_datetime(ts: i64) -> Option<String> {
+    let dt = Local.timestamp_opt(ts, 0).single()?;
+    // Outlook Jet Restrict queries expect date-time literals without seconds.
+    Some(dt.format("%Y-%m-%d %H:%M").to_string())
+}
+
+/// Builds an Outlook Jet filter string for `Items.Restrict(...)` with a 1-day
+/// safety pad on both ends so all-day / DST boundary events are never clipped.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn build_outlook_restrict_filter(window_start: i64, window_end: i64) -> Option<String> {
+    let padded_start = format_outlook_jet_datetime(window_start.saturating_sub(86_400))?;
+    let padded_end = format_outlook_jet_datetime(window_end.saturating_add(86_400))?;
+    Some(format!(
+        "[Start] <= '{padded_end}' AND [End] >= '{padded_start}'"
+    ))
+}
+
 #[cfg(target_os = "windows")]
 mod win_com {
     use windows::core::{BSTR, GUID, Interface, PCWSTR, VARIANT};
@@ -320,11 +342,13 @@ mod win_com {
     use windows::Win32::System::Ole::{GetActiveObject, DISPID_PROPERTYPUT};
     use windows::Win32::System::Variant::{VariantChangeType, VAR_CHANGE_FLAGS, VT_R8};
 
-    use super::{ole_date_to_local_timestamp, RawOutlookAppointment};
+    use super::{
+        build_outlook_restrict_filter, ole_date_to_local_timestamp, RawOutlookAppointment,
+    };
     use crate::sync::SourceError;
 
     const OL_FOLDER_CALENDAR: i32 = 9;
-    const MAX_SCAN_ITEMS: usize = 5000;
+    const MAX_SCAN_ITEMS: usize = 10_000;
 
     fn to_wide_null(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -541,9 +565,20 @@ mod win_com {
             );
             let _ = put_prop(&items, "IncludeRecurrences", VARIANT::from(true));
 
+            // Narrow the COM collection to the target time window before iterating so old
+            // historical appointments do not exhaust MAX_SCAN_ITEMS. Fall back to the full
+            // collection if Restrict fails on a particular Outlook/locale configuration.
+            let scan_items = build_outlook_restrict_filter(window_start, window_end)
+                .and_then(|filter| {
+                    invoke_method(&items, "Restrict", vec![VARIANT::from(BSTR::from(filter))])
+                        .ok()
+                        .and_then(|v| variant_as_dispatch(&v))
+                })
+                .unwrap_or(items);
+
             let mut out = Vec::new();
             let mut scanned = 0usize;
-            let mut cur_var = invoke_method(&items, "GetFirst", vec![])?;
+            let mut cur_var = invoke_method(&scan_items, "GetFirst", vec![])?;
 
             while let Some(item) = variant_as_dispatch(&cur_var) {
                 scanned += 1;
@@ -617,7 +652,7 @@ mod win_com {
                     }
                 }
 
-                cur_var = match invoke_method(&items, "GetNext", vec![]) {
+                cur_var = match invoke_method(&scan_items, "GetNext", vec![]) {
                     Ok(v) => v,
                     Err(_) => break,
                 };
@@ -804,5 +839,22 @@ mod tests {
         // 4) Empty regex returns Ok(None); invalid regex returns Err
         assert!(compile_body_link_regex("   ").unwrap().is_none());
         assert!(compile_body_link_regex("[unclosed").is_err());
+    }
+
+    #[test]
+    fn builds_padded_outlook_restrict_filter_and_defaults() {
+        let cfg: OutlookLocalConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.window_past_days, 7);
+        assert_eq!(cfg.window_future_days, 90);
+
+        let start_dt = Local.with_ymd_and_hms(2026, 12, 10, 9, 30, 0).unwrap();
+        let end_dt = Local.with_ymd_and_hms(2026, 12, 20, 18, 15, 0).unwrap();
+        let filter = build_outlook_restrict_filter(start_dt.timestamp(), end_dt.timestamp())
+            .expect("filter should format");
+        // Includes 1-day padding on both ends and omits seconds per Outlook Jet syntax
+        assert_eq!(
+            filter,
+            "[Start] <= '2026-12-21 18:15' AND [End] >= '2026-12-09 09:30'"
+        );
     }
 }

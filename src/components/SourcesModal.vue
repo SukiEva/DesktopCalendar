@@ -159,6 +159,8 @@ const newPluginConfig = ref<Record<string, unknown>>({});
 const newPluginPastDays = ref(7);
 const newPluginFutureDays = ref(30);
 const newPluginAllowInsecureTls = ref(false);
+const newWindowPastDays = ref(7);
+const newWindowFutureDays = ref(90);
 const newOutlookBodyLinkRegex = ref('');
 
 const configuringSourceId = ref<string | null>(null);
@@ -168,7 +170,17 @@ const editPluginFutureDays = ref(30);
 const editPluginAllowInsecureTls = ref(false);
 const savingPluginConfig = ref(false);
 const editOutlookBodyLinkRegex = ref('');
+const editOutlookPastDays = ref(7);
+const editOutlookFutureDays = ref(90);
 const savingOutlookConfig = ref(false);
+const editIcsPastDays = ref(7);
+const editIcsFutureDays = ref(90);
+const savingIcsConfig = ref(false);
+
+function clampWindowDays(val: number, min: number, max = 3650): number {
+  if (!Number.isFinite(val)) return min;
+  return Math.min(max, Math.max(min, Math.round(val)));
+}
 
 const logsSourceId = ref<string | null>(null);
 const activeSourceLogs = ref<PluginLogEntry[]>([]);
@@ -291,6 +303,8 @@ function toggleConfigureOutlookSource(src: SourceView) {
   logsSourceId.value = null;
   configuringSourceId.value = src.id;
   editOutlookBodyLinkRegex.value = String(src.config_json?.body_link_regex ?? '');
+  editOutlookPastDays.value = Number(src.config_json?.window_past_days ?? 7);
+  editOutlookFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
 }
 
 async function saveOutlookSourceConfig(src: SourceView) {
@@ -300,6 +314,8 @@ async function saveOutlookSourceConfig(src: SourceView) {
       id: src.id,
       config_json: {
         ...(src.config_json ?? {}),
+        window_past_days: clampWindowDays(editOutlookPastDays.value, 0),
+        window_future_days: clampWindowDays(editOutlookFutureDays.value, 1),
         body_link_regex: editOutlookBodyLinkRegex.value.trim(),
       },
     });
@@ -310,6 +326,38 @@ async function saveOutlookSourceConfig(src: SourceView) {
     showToast(t('settings.outlookConfigError', { err: String(err) }));
   } finally {
     savingOutlookConfig.value = false;
+  }
+}
+
+function toggleConfigureIcsSource(src: SourceView) {
+  if (configuringSourceId.value === src.id) {
+    configuringSourceId.value = null;
+    return;
+  }
+  logsSourceId.value = null;
+  configuringSourceId.value = src.id;
+  editIcsPastDays.value = Number(src.config_json?.window_past_days ?? 7);
+  editIcsFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
+}
+
+async function saveIcsSourceConfig(src: SourceView) {
+  savingIcsConfig.value = true;
+  try {
+    await updateSource({
+      id: src.id,
+      config_json: {
+        ...(src.config_json ?? {}),
+        window_past_days: clampWindowDays(editIcsPastDays.value, 0),
+        window_future_days: clampWindowDays(editIcsFutureDays.value, 1),
+      },
+    });
+    configuringSourceId.value = null;
+    await loadAll();
+    showToast(t('settings.icsConfigSaved'));
+  } catch (err) {
+    showToast(t('settings.outlookConfigError', { err: String(err) }));
+  } finally {
+    savingIcsConfig.value = false;
   }
 }
 
@@ -662,8 +710,8 @@ async function handleAddSource() {
       ? {
           url: newUrl.value.trim(),
           poll_interval_minutes: newPollMinutes.value,
-          window_past_days: 7,
-          window_future_days: 30,
+          window_past_days: clampWindowDays(newWindowPastDays.value, 0),
+          window_future_days: clampWindowDays(newWindowFutureDays.value, 1),
           default_important: false,
           default_urgent: false,
           show_in_todos: false,
@@ -671,8 +719,8 @@ async function handleAddSource() {
       : newType.value === 'outlook_local'
         ? {
             poll_interval_minutes: newPollMinutes.value,
-            window_past_days: 7,
-            window_future_days: 30,
+            window_past_days: clampWindowDays(newWindowPastDays.value, 0),
+            window_future_days: clampWindowDays(newWindowFutureDays.value, 1),
             exclude_declined: true,
             body_link_regex: newOutlookBodyLinkRegex.value.trim(),
             default_important: false,
@@ -721,6 +769,8 @@ async function handleAddSource() {
 
   newName.value = '';
   newUrl.value = '';
+  newWindowPastDays.value = 7;
+  newWindowFutureDays.value = 90;
   newOutlookBodyLinkRegex.value = '';
   newAutoSync.value = true;
   newSourceSelectValue.value = 'ics';
@@ -1870,18 +1920,44 @@ async function handleCheckUpdates() {
                   @update:window-future-days="newPluginFutureDays = $event"
                   @update:allow-insecure-tls="newPluginAllowInsecureTls = $event"
                 />
-                <input
-                  v-else-if="newType !== 'outlook_local'"
-                  v-model="newUrl"
-                  type="url"
-                  required
-                  :placeholder="
-                    newType === 'ics'
-                      ? t('settings.sourceUrlIcsPlaceholder')
-                      : t('settings.sourceUrlPullPlaceholder')
-                  "
-                  class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
-                />
+                <div v-else-if="newType !== 'outlook_local'" class="space-y-2">
+                  <input
+                    v-model="newUrl"
+                    type="url"
+                    required
+                    :placeholder="
+                      newType === 'ics'
+                        ? t('settings.sourceUrlIcsPlaceholder')
+                        : t('settings.sourceUrlPullPlaceholder')
+                    "
+                    class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                  />
+                  <div v-if="newType === 'ics'" class="grid grid-cols-2 gap-2">
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span class="flex items-center gap-1">
+                        <span>{{ t('settings.pluginWindowPast') }}</span>
+                        <InfoTooltip :text="t('settings.syncWindowTip')" />
+                      </span>
+                      <input
+                        v-model.number="newWindowPastDays"
+                        type="number"
+                        min="0"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pluginWindowFuture') }}</span>
+                      <input
+                        v-model.number="newWindowFutureDays"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                  </div>
+                </div>
                 <div v-else class="space-y-2">
                   <div
                     class="rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed"
@@ -1896,6 +1972,31 @@ async function handleCheckUpdates() {
                         ? t('settings.outlookLocalHint')
                         : t('settings.outlookLocalUnavailable')
                     }}
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span class="flex items-center gap-1">
+                        <span>{{ t('settings.pluginWindowPast') }}</span>
+                        <InfoTooltip :text="t('settings.syncWindowTip')" />
+                      </span>
+                      <input
+                        v-model.number="newWindowPastDays"
+                        type="number"
+                        min="0"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pluginWindowFuture') }}</span>
+                      <input
+                        v-model.number="newWindowFutureDays"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
                   </div>
                   <div class="space-y-1">
                     <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
@@ -2022,6 +2123,15 @@ async function handleCheckUpdates() {
                       <Settings2 class="h-3.5 w-3.5" />
                     </button>
                     <button
+                      v-if="src.source_type === 'ics' && !isLocalImportSource(src)"
+                      type="button"
+                      class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
+                      :title="t('settings.pluginEditConfig')"
+                      @click="toggleConfigureIcsSource(src)"
+                    >
+                      <Settings2 class="h-3.5 w-3.5" />
+                    </button>
+                    <button
                       v-if="src.source_type === 'plugin'"
                       type="button"
                       class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)]"
@@ -2109,6 +2219,31 @@ async function handleCheckUpdates() {
                   v-if="configuringSourceId === src.id && src.source_type === 'outlook_local'"
                   class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
                 >
+                  <div class="grid grid-cols-2 gap-2">
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span class="flex items-center gap-1">
+                        <span>{{ t('settings.pluginWindowPast') }}</span>
+                        <InfoTooltip :text="t('settings.syncWindowTip')" />
+                      </span>
+                      <input
+                        v-model.number="editOutlookPastDays"
+                        type="number"
+                        min="0"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pluginWindowFuture') }}</span>
+                      <input
+                        v-model.number="editOutlookFutureDays"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                  </div>
                   <div class="space-y-1">
                     <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
                       <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
@@ -2134,6 +2269,55 @@ async function handleCheckUpdates() {
                       :disabled="savingOutlookConfig"
                       class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                       @click="saveOutlookSourceConfig(src)"
+                    >
+                      {{ t('settings.pluginSaveConfig') }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Inline ICS Feed Config Editor -->
+                <div
+                  v-if="configuringSourceId === src.id && src.source_type === 'ics' && !isLocalImportSource(src)"
+                  class="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3"
+                >
+                  <div class="grid grid-cols-2 gap-2">
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span class="flex items-center gap-1">
+                        <span>{{ t('settings.pluginWindowPast') }}</span>
+                        <InfoTooltip :text="t('settings.syncWindowTip')" />
+                      </span>
+                      <input
+                        v-model.number="editIcsPastDays"
+                        type="number"
+                        min="0"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[11px] text-[var(--ink-secondary)]">
+                      <span>{{ t('settings.pluginWindowFuture') }}</span>
+                      <input
+                        v-model.number="editIcsFutureDays"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                    </label>
+                  </div>
+                  <div class="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      class="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--recessed)]"
+                      @click="configuringSourceId = null"
+                    >
+                      {{ t('editor.cancel') }}
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="savingIcsConfig"
+                      class="rounded-xl bg-[var(--accent)] px-3 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      @click="saveIcsSourceConfig(src)"
                     >
                       {{ t('settings.pluginSaveConfig') }}
                     </button>
