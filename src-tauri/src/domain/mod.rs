@@ -406,6 +406,8 @@ pub struct ProxyScopes {
     pub feeds: bool,
     #[serde(default = "default_true")]
     pub plugins: bool,
+    #[serde(default = "default_true")]
+    pub ai: bool,
 }
 
 impl Default for ProxyScopes {
@@ -414,6 +416,7 @@ impl Default for ProxyScopes {
             updates: true,
             feeds: true,
             plugins: true,
+            ai: true,
         }
     }
 }

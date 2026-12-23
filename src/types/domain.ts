@@ -239,6 +239,7 @@ export interface ProxyScopes {
   updates: boolean;
   feeds: boolean;
   plugins: boolean;
+  ai: boolean;
 }
 
 export interface ProxySettings {

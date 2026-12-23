@@ -7,6 +7,7 @@ pub enum ProxyScope {
     Updates,
     Feeds,
     Plugins,
+    Ai,
 }
 
 impl ProxySettings {
@@ -15,6 +16,7 @@ impl ProxySettings {
             ProxyScope::Updates => self.scopes.updates,
             ProxyScope::Feeds => self.scopes.feeds,
             ProxyScope::Plugins => self.scopes.plugins,
+            ProxyScope::Ai => self.scopes.ai,
         }
     }
 }
@@ -151,15 +153,18 @@ mod tests {
                 updates: true,
                 feeds: false,
                 plugins: false,
+                ai: true,
             },
         };
         assert!(cfg.scope_enabled(ProxyScope::Updates));
         assert!(!cfg.scope_enabled(ProxyScope::Feeds));
         assert!(!cfg.scope_enabled(ProxyScope::Plugins));
+        assert!(cfg.scope_enabled(ProxyScope::Ai));
 
         assert!(build_http_client(&cfg, ProxyScope::Updates, Duration::from_secs(5), false).is_ok());
         assert!(build_http_client(&cfg, ProxyScope::Feeds, Duration::from_secs(5), false).is_ok());
         assert!(build_http_client(&cfg, ProxyScope::Plugins, Duration::from_secs(5), true).is_ok());
+        assert!(build_http_client(&cfg, ProxyScope::Ai, Duration::from_secs(5), false).is_ok());
 
         let direct = ProxySettings {
             mode: ProxyMode::Direct,

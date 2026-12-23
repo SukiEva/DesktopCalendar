@@ -129,6 +129,7 @@ let previewSettings: AppSettings = {
       updates: true,
       feeds: true,
       plugins: true,
+      ai: true,
     },
   },
   sync_rules: [],

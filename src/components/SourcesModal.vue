@@ -774,7 +774,7 @@ async function setProxyMode(mode: 'system' | 'custom' | 'direct') {
   await saveProxySettings();
 }
 
-async function toggleProxyScope(key: 'updates' | 'feeds' | 'plugins') {
+async function toggleProxyScope(key: 'updates' | 'feeds' | 'plugins' | 'ai') {
   if (!settings.value) return;
   settings.value.proxy.scopes[key] = !settings.value.proxy.scopes[key];
   if (settings.value.proxy.mode === 'custom' && !settings.value.proxy.url.trim()) {
@@ -1493,7 +1493,7 @@ async function handleCheckUpdates() {
                   class="space-y-2.5 px-3.5 py-3"
                 >
                   <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.proxyScopes') }}</div>
-                  <div class="grid grid-cols-3 gap-2">
+                  <div class="grid grid-cols-2 gap-2">
                     <label
                       class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px] text-[var(--ink-secondary)] select-none"
                       @click="toggleProxyScope('updates')"
@@ -1531,6 +1531,19 @@ async function handleCheckUpdates() {
                         :aria-label="t('settings.proxyScopePlugins')"
                         @click.stop
                         @update:model-value="toggleProxyScope('plugins')"
+                      />
+                    </label>
+                    <label
+                      class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px] text-[var(--ink-secondary)] select-none"
+                      @click="toggleProxyScope('ai')"
+                    >
+                      <span class="truncate">{{ t('settings.proxyScopeAi') }}</span>
+                      <ToggleSwitch
+                        :model-value="settings.proxy.scopes.ai"
+                        size="sm"
+                        :aria-label="t('settings.proxyScopeAi')"
+                        @click.stop
+                        @update:model-value="toggleProxyScope('ai')"
                       />
                     </label>
                   </div>

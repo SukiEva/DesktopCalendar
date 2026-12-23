@@ -568,7 +568,7 @@ async fn call_openai_chat(
 
     let client = crate::net::build_http_client(
         proxy,
-        crate::net::ProxyScope::Feeds,
+        crate::net::ProxyScope::Ai,
         std::time::Duration::from_secs(timeout_secs),
         false,
     )

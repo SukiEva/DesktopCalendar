@@ -261,6 +261,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     'settings.proxyScopeUpdates': '检查更新',
     'settings.proxyScopeFeeds': '日历与订阅',
     'settings.proxyScopePlugins': '数据源插件',
+    'settings.proxyScopeAi': 'AI 模型请求',
     'settings.proxySaved': '代理设置已更新',
     'settings.proxySaveError': '代理设置无效：{err}',
 
@@ -711,6 +712,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     'settings.proxyScopeUpdates': 'Update Checks',
     'settings.proxyScopeFeeds': 'Calendar Feeds',
     'settings.proxyScopePlugins': 'Source Plugins',
+    'settings.proxyScopeAi': 'AI Requests',
     'settings.proxySaved': 'Proxy settings updated',
     'settings.proxySaveError': 'Invalid proxy settings: {err}',
 
