@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::domain::{
     compute_next_schedule, normalize_and_validate_recurrence, validate_todo_fields, AppSettings,
     CreateSourceInput, CreateTodoInput, DomainError, RecurrenceRule, ReminderSettings, Schedule,
-    SourceType, SourceView, Todo, TodoKind, UpdateSourceInput, UpdateTodoInput,
+    SourceType, SourceView, Todo, TodoKind, UpdateSourceInput, UpdateTodoInput, WindowSettings,
 };
 
 const MIGRATION_0001: &str = include_str!("../../migrations/0001_init.sql");
@@ -239,6 +239,38 @@ impl Database {
             }
             tx.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?1)",
+                params![Utc::now().timestamp()],
+            )?;
+            tx.commit()?;
+        }
+
+        // Migration v6: add `sources.etag` for HTTP 304 conditional sync & partial index for pending reminders
+        let applied_v6: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 6",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v6.is_none() {
+            let has_etag: bool = conn
+                .prepare("PRAGMA table_info(sources)")?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|name| name == "etag");
+            let tx = conn.unchecked_transaction()?;
+            if !has_etag {
+                tx.execute_batch("ALTER TABLE sources ADD COLUMN etag TEXT;")?;
+            }
+            tx.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_todos_pending_reminders
+                 ON todos (start_at)
+                 WHERE schedule_kind = 'timed'
+                   AND completed_at IS NULL
+                   AND remind_before_minutes IS NOT NULL;",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?1)",
                 params![Utc::now().timestamp()],
             )?;
             tx.commit()?;
@@ -476,6 +508,61 @@ impl Database {
         })
     }
 
+    pub fn reschedule_todos(&self, items: &[(String, Schedule)]) -> Result<usize, DomainError> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let now = Utc::now().timestamp();
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut updated = 0usize;
+            for (id, schedule) in items {
+                let current = match get_todo_by_id(&tx, id) {
+                    Ok(t) => t,
+                    Err(DomainError::NotFound(_)) => continue,
+                    Err(e) => return Err(e),
+                };
+                let remind = if matches!(schedule, Schedule::Timed { .. }) {
+                    current.remind_before_minutes
+                } else {
+                    None
+                };
+                validate_todo_fields(
+                    &current.title,
+                    &current.link,
+                    current.kind,
+                    schedule,
+                    remind,
+                )?;
+                let (sk, sd, ed, sa, ea) = schedule_to_columns(schedule);
+                let affected = tx.execute(
+                    "UPDATE todos
+                     SET schedule_kind = ?2,
+                         start_date = ?3,
+                         end_date = ?4,
+                         start_at = ?5,
+                         end_at = ?6,
+                         remind_before_minutes = ?7,
+                         updated_at = ?8
+                     WHERE id = ?1",
+                    params![
+                        id,
+                        sk,
+                        sd,
+                        ed,
+                        sa,
+                        ea,
+                        remind.map(i64::from),
+                        now,
+                    ],
+                )?;
+                updated += affected;
+            }
+            tx.commit()?;
+            Ok(updated)
+        })
+    }
+
     /// One-shot auto-complete for ended meetings (respects manual undo).
     /// Also rolls forward recurring meetings to their next scheduled occurrence.
     pub fn auto_complete_ended_meetings(&self, now_utc: i64) -> Result<usize, DomainError> {
@@ -578,6 +665,21 @@ impl Database {
             tx.commit()?;
             Ok(due)
         })
+    }
+
+    pub fn get_window_settings(&self) -> Result<WindowSettings, DomainError> {
+        self.with_conn(|conn| {
+            if let Some(raw) = get_setting_raw(conn, "window")? {
+                Ok(serde_json::from_str(&raw)?)
+            } else {
+                Ok(WindowSettings::default())
+            }
+        })
+    }
+
+    pub fn save_window_settings(&self, window: &WindowSettings) -> Result<(), DomainError> {
+        let serialized = serde_json::to_string(window)?;
+        self.with_conn(|conn| put_setting_raw(conn, "window", &serialized))
     }
 
     pub fn get_settings(&self) -> Result<AppSettings, DomainError> {
@@ -692,20 +794,53 @@ impl Database {
             return Err(DomainError::Validation("source name cannot be empty".into()));
         }
         let enabled = input.enabled.unwrap_or(current.enabled);
+        let config_changed = input.config_json.is_some();
         let config_json = input.config_json.unwrap_or(current.config_json);
         let cfg_str = serde_json::to_string(&config_json)?;
         let now = Utc::now().timestamp();
 
         self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE sources
-                 SET name = ?2, enabled = ?3, config_json = ?4, updated_at = ?5
-                 WHERE id = ?1",
-                params![input.id, name.trim(), i64::from(enabled), cfg_str, now],
-            )?;
+            if config_changed {
+                conn.execute(
+                    "UPDATE sources
+                     SET name = ?2, enabled = ?3, config_json = ?4, etag = NULL, updated_at = ?5
+                     WHERE id = ?1",
+                    params![input.id, name.trim(), i64::from(enabled), cfg_str, now],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE sources
+                     SET name = ?2, enabled = ?3, config_json = ?4, updated_at = ?5
+                     WHERE id = ?1",
+                    params![input.id, name.trim(), i64::from(enabled), cfg_str, now],
+                )?;
+            }
             Ok(())
         })?;
         self.get_source(&input.id)
+    }
+
+    pub fn get_source_etag(&self, id: &str) -> Result<Option<String>, DomainError> {
+        self.with_conn(|conn| {
+            let etag: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT etag FROM sources WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(etag.flatten().filter(|s| !s.trim().is_empty()))
+        })
+    }
+
+    pub fn set_source_etag(&self, id: &str, etag: Option<&str>) -> Result<(), DomainError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE sources SET etag = ?2 WHERE id = ?1",
+                params![id, etag],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn delete_source(&self, id: &str) -> Result<(), DomainError> {
@@ -1856,5 +1991,108 @@ mod tests {
         let restored_todos = db2.list_todos(true).unwrap();
         let restored_child = restored_todos.iter().find(|t| t.id == child.id).unwrap();
         assert_eq!(restored_child.parent_id.as_deref(), Some(parent.id.as_str()));
+    }
+
+    #[test]
+    fn window_settings_etag_and_batch_reschedule_work_cleanly() {
+        let db = Database::open_in_memory().unwrap();
+
+        // Single-key window settings persistence
+        let mut ws = db.get_window_settings().unwrap();
+        ws.opacity = 0.78;
+        ws.width = 1200;
+        db.save_window_settings(&ws).unwrap();
+        let loaded_ws = db.get_window_settings().unwrap();
+        assert!((loaded_ws.opacity - 0.78).abs() < 1e-6);
+        assert_eq!(loaded_ws.width, 1200);
+
+        // Source ETag persistence & invalidation on config update
+        let src = db
+            .create_source(CreateSourceInput {
+                name: "ICS".into(),
+                source_type: SourceType::Ics,
+                enabled: true,
+                config_json: serde_json::json!({ "url": "https://example.com/1.ics" }),
+            })
+            .unwrap();
+        assert_eq!(db.get_source_etag(&src.id).unwrap(), None);
+        db.set_source_etag(&src.id, Some("\"etag-v1\"")).unwrap();
+        assert_eq!(
+            db.get_source_etag(&src.id).unwrap().as_deref(),
+            Some("\"etag-v1\"")
+        );
+        db.update_source(UpdateSourceInput {
+            id: src.id.clone(),
+            name: None,
+            enabled: None,
+            config_json: Some(serde_json::json!({ "url": "https://example.com/2.ics" })),
+        })
+        .unwrap();
+        assert_eq!(db.get_source_etag(&src.id).unwrap(), None);
+
+        // Batch reschedule in single transaction
+        let t1 = db
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Overdue 1".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: false,
+                urgent: false,
+                schedule: Schedule::AllDay {
+                    start_date: "2026-01-01".into(),
+                    end_date: "2026-01-01".into(),
+                },
+                recurrence: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+        let t2 = db
+            .create_todo(CreateTodoInput {
+                parent_id: None,
+                title: "Overdue 2".into(),
+                notes: "".into(),
+                link: "".into(),
+                kind: TodoKind::Task,
+                important: false,
+                urgent: false,
+                schedule: Schedule::AllDay {
+                    start_date: "2026-01-02".into(),
+                    end_date: "2026-01-03".into(),
+                },
+                recurrence: None,
+                remind_before_minutes: None,
+            })
+            .unwrap();
+
+        let count = db
+            .reschedule_todos(&[
+                (
+                    t1.id.clone(),
+                    Schedule::AllDay {
+                        start_date: "2026-12-25".into(),
+                        end_date: "2026-12-25".into(),
+                    },
+                ),
+                (
+                    t2.id.clone(),
+                    Schedule::AllDay {
+                        start_date: "2026-12-25".into(),
+                        end_date: "2026-12-26".into(),
+                    },
+                ),
+            ])
+            .unwrap();
+        assert_eq!(count, 2);
+        let todos = db.list_todos(true).unwrap();
+        let updated_t2 = todos.iter().find(|t| t.id == t2.id).unwrap();
+        assert_eq!(
+            updated_t2.schedule,
+            Schedule::AllDay {
+                start_date: "2026-12-25".into(),
+                end_date: "2026-12-26".into(),
+            }
+        );
     }
 }

@@ -7,7 +7,7 @@ pub mod plugins;
 pub mod server;
 pub mod sync;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -105,8 +105,61 @@ pub fn run() {
                 }
                 let _ = window.set_resizable(!settings.window.locked);
 
-                // Persist moved/resized bounds automatically (and remember desktop-pinned position separately)
-                let win_handle = app.handle().clone();
+                // Persist moved/resized bounds with 350ms debounce to avoid high-frequency SQLite writes during drags
+                #[derive(Default)]
+                struct PendingBounds {
+                    pos: Option<(i32, i32)>,
+                    size: Option<(u32, u32)>,
+                }
+                let pending_bounds = Arc::new(Mutex::new(PendingBounds::default()));
+                let bounds_notify = Arc::new(tokio::sync::Notify::new());
+
+                {
+                    let win_handle = app.handle().clone();
+                    let pending = pending_bounds.clone();
+                    let notify = bounds_notify.clone();
+                    tauri::async_runtime::spawn(async move {
+                        loop {
+                            notify.notified().await;
+                            // Coalesce rapid events until 350ms of quiet
+                            loop {
+                                tokio::select! {
+                                    _ = notify.notified() => continue,
+                                    _ = tokio::time::sleep(Duration::from_millis(350)) => break,
+                                }
+                            }
+                            let (pos_opt, size_opt) = {
+                                let mut guard = pending.lock().expect("pending bounds mutex poisoned");
+                                (guard.pos.take(), guard.size.take())
+                            };
+                            if pos_opt.is_none() && size_opt.is_none() {
+                                continue;
+                            }
+                            let db = win_handle.state::<Arc<Database>>();
+                            if let Ok(mut ws) = db.get_window_settings() {
+                                let is_desktop = ws.mode == crate::domain::WindowMode::Desktop;
+                                if let Some((x, y)) = pos_opt {
+                                    ws.x = Some(x);
+                                    ws.y = Some(y);
+                                    if is_desktop {
+                                        ws.desktop_x = Some(x);
+                                        ws.desktop_y = Some(y);
+                                    }
+                                }
+                                if let Some((w, h)) = size_opt {
+                                    ws.width = w;
+                                    ws.height = h;
+                                    if is_desktop {
+                                        ws.desktop_width = Some(w);
+                                        ws.desktop_height = Some(h);
+                                    }
+                                }
+                                let _ = db.save_window_settings(&ws);
+                            }
+                        }
+                    });
+                }
+
                 let tracked_window = window.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Moved(pos) => {
@@ -116,16 +169,10 @@ pub fn run() {
                         {
                             return;
                         }
-                        let db = win_handle.state::<Arc<Database>>();
-                        if let Ok(mut s) = db.get_settings() {
-                            s.window.x = Some(pos.x);
-                            s.window.y = Some(pos.y);
-                            if s.window.mode == crate::domain::WindowMode::Desktop {
-                                s.window.desktop_x = Some(pos.x);
-                                s.window.desktop_y = Some(pos.y);
-                            }
-                            let _ = db.save_settings(&s);
+                        if let Ok(mut guard) = pending_bounds.lock() {
+                            guard.pos = Some((pos.x, pos.y));
                         }
+                        bounds_notify.notify_one();
                     }
                     WindowEvent::Resized(size) => {
                         if size.width >= 420
@@ -133,16 +180,10 @@ pub fn run() {
                             && !tracked_window.is_minimized().unwrap_or(false)
                             && !tracked_window.is_maximized().unwrap_or(false)
                         {
-                            let db = win_handle.state::<Arc<Database>>();
-                            if let Ok(mut s) = db.get_settings() {
-                                s.window.width = size.width;
-                                s.window.height = size.height;
-                                if s.window.mode == crate::domain::WindowMode::Desktop {
-                                    s.window.desktop_width = Some(size.width);
-                                    s.window.desktop_height = Some(size.height);
-                                }
-                                let _ = db.save_settings(&s);
+                            if let Ok(mut guard) = pending_bounds.lock() {
+                                guard.size = Some((size.width, size.height));
                             }
+                            bounds_notify.notify_one();
                         }
                     }
                     _ => {}
@@ -313,21 +354,11 @@ pub fn run() {
             let sync_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(60));
+                let mut cached_http: Option<(crate::domain::ProxySettings, reqwest::Client)> = None;
                 loop {
                     interval.tick().await;
                     let now = Utc::now().timestamp();
                     let db = sync_handle.state::<Arc<Database>>();
-                    let proxy_settings = db
-                        .get_settings()
-                        .map(|s| s.proxy)
-                        .unwrap_or_default();
-                    let client = net::build_http_client(
-                        &proxy_settings,
-                        net::ProxyScope::Feeds,
-                        Duration::from_secs(20),
-                        false,
-                    )
-                    .unwrap_or_else(|_| reqwest::Client::new());
                     let registry =
                         sync_handle.state::<Arc<plugins::registry::PluginRegistry>>();
                     let Ok(sources) = db.list_sources() else {
@@ -370,7 +401,27 @@ pub fn run() {
                             let sync_res = if src.source_type == SourceType::Plugin {
                                 plugins::provider::sync_plugin_source(&db, &registry, &src.id).await
                             } else {
-                                SyncEngine::sync_pull_source(&db, &src.id, client.clone()).await
+                                let proxy_settings = db
+                                    .get_settings()
+                                    .map(|s| s.proxy)
+                                    .unwrap_or_default();
+                                let client = match &cached_http {
+                                    Some((cached_proxy, client)) if cached_proxy == &proxy_settings => {
+                                        client.clone()
+                                    }
+                                    _ => {
+                                        let built = net::build_http_client(
+                                            &proxy_settings,
+                                            net::ProxyScope::Feeds,
+                                            Duration::from_secs(20),
+                                            false,
+                                        )
+                                        .unwrap_or_else(|_| reqwest::Client::new());
+                                        cached_http = Some((proxy_settings, built.clone()));
+                                        built
+                                    }
+                                };
+                                SyncEngine::sync_pull_source(&db, &src.id, client).await
                             };
                             if let Ok(report) = sync_res {
                                 if report.created + report.updated + report.deleted > 0 {
@@ -394,6 +445,7 @@ pub fn run() {
             commands::toggle_todo_complete,
             commands::delete_todo,
             commands::reorder_todos,
+            commands::reschedule_todos,
             commands::get_settings,
             commands::update_settings,
             commands::export_backup_json,

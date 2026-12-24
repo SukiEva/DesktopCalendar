@@ -54,7 +54,7 @@ pub fn sync_tray_menu_state(app: &AppHandle, settings: &AppSettings) {
 
 use crate::db::Database;
 use crate::domain::{
-    ApiError, AppSettings, CreateSourceInput, CreateTodoInput, SourceView, Todo,
+    ApiError, AppSettings, CreateSourceInput, CreateTodoInput, Schedule, SourceView, Todo,
     UpdateSourceInput, UpdateTodoInput, WindowMode,
 };
 use crate::platform;
@@ -138,6 +138,26 @@ pub fn reorder_todos(
     Ok(())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RescheduleTodoItem {
+    pub id: String,
+    pub schedule: Schedule,
+}
+
+#[tauri::command]
+pub fn reschedule_todos(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    items: Vec<RescheduleTodoItem>,
+) -> Result<usize, ApiError> {
+    let pairs: Vec<(String, Schedule)> = items.into_iter().map(|i| (i.id, i.schedule)).collect();
+    let updated = db.reschedule_todos(&pairs).map_err(ApiError::from)?;
+    if updated > 0 {
+        let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
+    }
+    Ok(updated)
+}
+
 #[tauri::command]
 pub fn get_settings(db: State<'_, Arc<Database>>) -> Result<AppSettings, ApiError> {
     db.get_settings().map_err(ApiError::from)
@@ -215,8 +235,8 @@ pub fn apply_and_persist_window_mode(
     db: &Database,
     mode: WindowMode,
 ) -> Result<WindowMode, ApiError> {
-    let mut settings = db.get_settings().map_err(ApiError::from)?;
-    let prev_mode = settings.window.mode;
+    let mut win_settings = db.get_window_settings().map_err(ApiError::from)?;
+    let prev_mode = win_settings.mode;
 
     if let Some(window) = app.get_webview_window("main") {
         // Snapshot current desktop-pinned bounds before leaving Desktop mode
@@ -224,14 +244,14 @@ pub fn apply_and_persist_window_mode(
             if !window.is_minimized().unwrap_or(false) && !window.is_maximized().unwrap_or(false) {
                 if let Ok(pos) = window.outer_position() {
                     if is_valid_window_pos(pos.x, pos.y) {
-                        settings.window.desktop_x = Some(pos.x);
-                        settings.window.desktop_y = Some(pos.y);
+                        win_settings.desktop_x = Some(pos.x);
+                        win_settings.desktop_y = Some(pos.y);
                     }
                 }
                 if let Ok(size) = window.outer_size() {
                     if size.width >= 420 && size.height >= 420 {
-                        settings.window.desktop_width = Some(size.width);
-                        settings.window.desktop_height = Some(size.height);
+                        win_settings.desktop_width = Some(size.width);
+                        win_settings.desktop_height = Some(size.height);
                     }
                 }
             }
@@ -240,10 +260,10 @@ pub fn apply_and_persist_window_mode(
         // When entering Desktop mode, restore the remembered desktop-pinned bounds
         let mut clamped_desktop_pos: Option<(i32, i32)> = None;
         if mode == WindowMode::Desktop && prev_mode != WindowMode::Desktop {
-            let target_x = settings.window.desktop_x.or(settings.window.x);
-            let target_y = settings.window.desktop_y.or(settings.window.y);
-            let target_w = settings.window.desktop_width.unwrap_or(settings.window.width);
-            let target_h = settings.window.desktop_height.unwrap_or(settings.window.height);
+            let target_x = win_settings.desktop_x.or(win_settings.x);
+            let target_y = win_settings.desktop_y.or(win_settings.y);
+            let target_w = win_settings.desktop_width.unwrap_or(win_settings.width);
+            let target_h = win_settings.desktop_height.unwrap_or(win_settings.height);
             clamped_desktop_pos =
                 restore_window_bounds(&window, target_x, target_y, target_w, target_h);
         }
@@ -259,8 +279,9 @@ pub fn apply_and_persist_window_mode(
         }
     }
 
-    settings.window.mode = mode;
-    db.save_settings(&settings).map_err(ApiError::from)?;
+    win_settings.mode = mode;
+    db.save_window_settings(&win_settings)
+        .map_err(ApiError::from)?;
     let _ = app.emit("window:mode_changed", WindowModeChangedPayload { mode });
     Ok(mode)
 }
@@ -326,17 +347,19 @@ pub fn set_window_locked(
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_resizable(!locked);
     }
-    let mut settings = db.get_settings().map_err(ApiError::from)?;
-    settings.window.locked = locked;
-    db.save_settings(&settings).map_err(ApiError::from)?;
+    let mut win_settings = db.get_window_settings().map_err(ApiError::from)?;
+    win_settings.locked = locked;
+    db.save_window_settings(&win_settings)
+        .map_err(ApiError::from)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn set_window_opacity(db: State<'_, Arc<Database>>, opacity: f64) -> Result<(), ApiError> {
-    let mut settings = db.get_settings().map_err(ApiError::from)?;
-    settings.window.opacity = opacity.clamp(0.2, 1.0);
-    db.save_settings(&settings).map_err(ApiError::from)?;
+    let mut win_settings = db.get_window_settings().map_err(ApiError::from)?;
+    win_settings.opacity = opacity.clamp(0.2, 1.0);
+    db.save_window_settings(&win_settings)
+        .map_err(ApiError::from)?;
     Ok(())
 }
 
@@ -457,53 +480,60 @@ pub fn save_window_layout(
     db: State<'_, Arc<Database>>,
     patch: WindowLayoutPatch,
 ) -> Result<(), ApiError> {
-    let mut settings = db.get_settings().map_err(ApiError::from)?;
+    let mut win_settings = db.get_window_settings().map_err(ApiError::from)?;
+    let mut locale_changed = false;
     if let Some(r) = patch.split_ratio {
-        settings.window.split_ratio = r.clamp(0.25, 0.75);
+        win_settings.split_ratio = r.clamp(0.25, 0.75);
     }
     if let Some(v) = patch.left_collapsed {
-        settings.window.left_collapsed = v;
+        win_settings.left_collapsed = v;
     }
     if let Some(v) = patch.right_collapsed {
-        settings.window.right_collapsed = v;
+        win_settings.right_collapsed = v;
     }
     if let Some(v) = patch.left_tab {
-        settings.window.left_tab = v;
+        win_settings.left_tab = v;
     }
     if let Some(v) = patch.calendar_view {
-        settings.window.calendar_view = v;
+        win_settings.calendar_view = v;
     }
     if let Some(v) = patch.theme_mode {
         if matches!(v.as_str(), "light" | "dark" | "system") {
-            settings.window.theme_mode = v;
+            win_settings.theme_mode = v;
         }
     }
     if let Some(v) = patch.light_theme {
         if is_valid_theme_id(&v) {
-            settings.window.light_theme = v;
+            win_settings.light_theme = v;
         }
     }
     if let Some(v) = patch.dark_theme {
         if is_valid_theme_id(&v) {
-            settings.window.dark_theme = v;
+            win_settings.dark_theme = v;
         }
     }
     if let Some(v) = patch.locale {
-        if matches!(v.as_str(), "zh-CN" | "en-US") {
-            settings.window.locale = v;
+        if matches!(v.as_str(), "zh-CN" | "en-US") && win_settings.locale != v {
+            win_settings.locale = v;
+            locale_changed = true;
         }
     }
     if let Some(v) = patch.font_family {
         let trimmed = v.trim();
         if is_valid_font_family(trimmed) {
-            settings.window.font_family = trimmed.to_string();
+            win_settings.font_family = trimmed.to_string();
         }
     }
     if let Some(sz) = patch.font_size {
-        settings.window.font_size = sz.clamp(13, 19);
+        win_settings.font_size = sz.clamp(13, 19);
     }
-    db.save_settings(&settings).map_err(ApiError::from)?;
-    sync_tray_menu_state(&app, &settings);
+    db.save_window_settings(&win_settings)
+        .map_err(ApiError::from)?;
+    if locale_changed {
+        if let Ok(settings) = db.get_settings() {
+            sync_tray_menu_state(&app, &settings);
+        }
+    }
     Ok(())
 }
 

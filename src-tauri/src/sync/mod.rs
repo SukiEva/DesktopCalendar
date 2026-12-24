@@ -49,8 +49,79 @@ pub fn rules_need_body(rules: &[SyncRule], source_id: &str) -> bool {
     })
 }
 
-pub fn match_sync_rules(
-    rules: &[SyncRule],
+enum CompiledRuleMatcher {
+    Contains(Vec<String>),
+    Regex(regex::Regex),
+}
+
+pub struct CompiledSyncRule {
+    source_id: Option<String>,
+    kind_filter: SyncRuleKindFilter,
+    match_field: SyncRuleField,
+    matcher: CompiledRuleMatcher,
+    outcome: RuleMatchOutcome,
+}
+
+pub fn compile_sync_rules(rules: &[SyncRule]) -> Vec<CompiledSyncRule> {
+    let mut compiled = Vec::new();
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        let pattern = rule.pattern.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        let matcher = match rule.match_mode {
+            SyncRuleMatchMode::Contains => {
+                let keywords: Vec<String> = pattern
+                    .split([',', '，', ';', '；', '|', '\n'])
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if keywords.is_empty() {
+                    continue;
+                }
+                CompiledRuleMatcher::Contains(keywords)
+            }
+            SyncRuleMatchMode::Regex => {
+                match regex::RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .build()
+                {
+                    Ok(re) => CompiledRuleMatcher::Regex(re),
+                    Err(_) => continue,
+                }
+            }
+        };
+        let (important, urgent) = rule
+            .quadrant
+            .as_deref()
+            .and_then(quadrant_to_flags)
+            .map(|(imp, urg)| (Some(imp), Some(urg)))
+            .unwrap_or((None, None));
+        let source_id = rule
+            .source_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        compiled.push(CompiledSyncRule {
+            source_id,
+            kind_filter: rule.kind_filter,
+            match_field: rule.match_field,
+            matcher,
+            outcome: RuleMatchOutcome {
+                important,
+                urgent,
+                remind_action: rule.remind_action,
+            },
+        });
+    }
+    compiled
+}
+
+pub fn match_compiled_sync_rules(
+    rules: &[CompiledSyncRule],
     source_id: &str,
     kind: TodoKind,
     title: &str,
@@ -59,11 +130,8 @@ pub fn match_sync_rules(
     body: &str,
 ) -> Option<RuleMatchOutcome> {
     for rule in rules {
-        if !rule.enabled {
-            continue;
-        }
         if let Some(ref target_source) = rule.source_id {
-            if !target_source.is_empty() && target_source != source_id {
+            if target_source != source_id {
                 continue;
             }
         }
@@ -75,10 +143,6 @@ pub fn match_sync_rules(
         if !kind_ok {
             continue;
         }
-        let pattern = rule.pattern.trim();
-        if pattern.is_empty() {
-            continue;
-        }
 
         let haystacks: [&str; 4] = match rule.match_field {
             SyncRuleField::Title => [title, "", "", ""],
@@ -87,51 +151,37 @@ pub fn match_sync_rules(
             SyncRuleField::Any => [title, notes, link, body],
         };
 
-        let matched = match rule.match_mode {
-            SyncRuleMatchMode::Contains => {
-                let keywords: Vec<String> = pattern
-                    .split([',', '，', ';', '；', '|', '\n'])
-                    .map(|s| s.trim().to_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if keywords.is_empty() {
-                    false
-                } else {
-                    haystacks.iter().any(|h| {
-                        if h.is_empty() {
-                            return false;
-                        }
-                        let lower = h.to_lowercase();
-                        keywords.iter().any(|kw| lower.contains(kw))
-                    })
+        let matched = match &rule.matcher {
+            CompiledRuleMatcher::Contains(keywords) => haystacks.iter().any(|h| {
+                if h.is_empty() {
+                    return false;
                 }
-            }
-            SyncRuleMatchMode::Regex => {
-                match regex::RegexBuilder::new(pattern)
-                    .case_insensitive(true)
-                    .build()
-                {
-                    Ok(re) => haystacks.iter().any(|h| !h.is_empty() && re.is_match(h)),
-                    Err(_) => false,
-                }
+                let lower = h.to_lowercase();
+                keywords.iter().any(|kw| lower.contains(kw))
+            }),
+            CompiledRuleMatcher::Regex(re) => {
+                haystacks.iter().any(|h| !h.is_empty() && re.is_match(h))
             }
         };
 
         if matched {
-            let (important, urgent) = rule
-                .quadrant
-                .as_deref()
-                .and_then(quadrant_to_flags)
-                .map(|(imp, urg)| (Some(imp), Some(urg)))
-                .unwrap_or((None, None));
-            return Some(RuleMatchOutcome {
-                important,
-                urgent,
-                remind_action: rule.remind_action,
-            });
+            return Some(rule.outcome);
         }
     }
     None
+}
+
+pub fn match_sync_rules(
+    rules: &[SyncRule],
+    source_id: &str,
+    kind: TodoKind,
+    title: &str,
+    notes: &str,
+    link: &str,
+    body: &str,
+) -> Option<RuleMatchOutcome> {
+    let compiled = compile_sync_rules(rules);
+    match_compiled_sync_rules(&compiled, source_id, kind, title, notes, link, body)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,6 +263,7 @@ impl SyncEngine {
         http_client: reqwest::Client,
     ) -> Result<SyncReport, SourceError> {
         let source = db.get_source(source_id)?;
+        let saved_etag = db.get_source_etag(source_id).ok().flatten();
         let include_body = db
             .get_settings()
             .map(|s| rules_need_body(&s.sync_rules, &source.id))
@@ -222,7 +273,7 @@ impl SyncEngine {
             source_id: source.id.clone(),
             now_utc: now,
             http_client,
-            etag: None,
+            etag: saved_etag.clone(),
             include_body,
         };
 
@@ -265,6 +316,9 @@ impl SyncEngine {
 
         match outcome {
             Ok(fetch_outcome) => {
+                if fetch_outcome.next_etag != saved_etag {
+                    let _ = db.set_source_etag(source_id, fetch_outcome.next_etag.as_deref());
+                }
                 let report = match fetch_outcome.payload {
                     Some(payload) => Self::apply_payload(
                         db,
@@ -312,6 +366,7 @@ impl SyncEngine {
         }
 
         let settings = db.get_settings()?;
+        let compiled_rules = compile_sync_rules(&settings.sync_rules);
         let now = Utc::now().timestamp();
         let mut created = 0usize;
         let mut updated = 0usize;
@@ -325,21 +380,52 @@ impl SyncEngine {
                 seen_external_ids.insert(item.external_id.as_str());
                 let (sk, sd, ed, sa, ea) = schedule_to_columns(&item.schedule);
 
-                let existing: Option<(String, Option<i64>, Option<i64>, Option<i64>)> = tx
+                #[allow(clippy::type_complexity)]
+                let existing: Option<(
+                    String,
+                    String,
+                    String,
+                    String,
+                    Option<String>,
+                    Option<String>,
+                    Option<i64>,
+                    Option<i64>,
+                    Option<i64>,
+                    Option<i64>,
+                    Option<i64>,
+                    String,
+                )> = tx
                     .query_row(
-                        "SELECT id, end_at, completed_at, auto_completed_for_end_at
+                        "SELECT id, title, kind, schedule_kind, start_date, end_date,
+                                start_at, end_at, completed_at, auto_completed_for_end_at,
+                                remind_before_minutes, link
                          FROM todos
                          WHERE source_id = ?1 AND external_id = ?2",
                         params![source_id, item.external_id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                                r.get(7)?,
+                                r.get(8)?,
+                                r.get(9)?,
+                                r.get(10)?,
+                                r.get(11)?,
+                            ))
+                        },
                     )
                     .optional()?;
 
                 match existing {
                     None => {
                         let id = Uuid::now_v7().to_string();
-                        let rule_hit = match_sync_rules(
-                            &settings.sync_rules,
+                        let rule_hit = match_compiled_sync_rules(
+                            &compiled_rules,
                             source_id,
                             item.kind,
                             item.title.trim(),
@@ -398,17 +484,53 @@ impl SyncEngine {
                         )?;
                         created += 1;
                     }
-                    Some((todo_id, old_end_at, completed_at, auto_completed_for_end_at)) => {
+                    Some((
+                        todo_id,
+                        old_title,
+                        old_kind,
+                        old_sk,
+                        old_sd,
+                        old_ed,
+                        old_sa,
+                        old_ea,
+                        completed_at,
+                        auto_completed_for_end_at,
+                        old_remind,
+                        old_link,
+                    )) => {
                         // Upstream owns: title, kind, schedule.
                         // Local keeps: important, urgent, completed_at, remind_before_minutes, notes.
                         // Exception: if a meeting was ONLY auto-completed and is rescheduled into the future, reopen it.
                         let should_reopen = completed_at.is_some()
-                            && old_end_at.is_some()
-                            && auto_completed_for_end_at == old_end_at
+                            && old_ea.is_some()
+                            && auto_completed_for_end_at == old_ea
                             && matches!(item.schedule, Schedule::Timed { end_at: Some(new_end), .. } if new_end > now);
 
                         let next_completed = if should_reopen { None } else { completed_at };
                         let clear_reminder = !matches!(item.schedule, Schedule::Timed { .. });
+                        let next_remind = if clear_reminder { None } else { old_remind };
+                        let incoming_title = item.title.trim();
+                        let incoming_link = item.link.trim();
+                        let next_link = if !incoming_link.is_empty() {
+                            incoming_link
+                        } else {
+                            old_link.as_str()
+                        };
+
+                        let unchanged = old_title == incoming_title
+                            && old_kind == item.kind.as_str()
+                            && old_sk == sk
+                            && old_sd.as_deref() == sd
+                            && old_ed.as_deref() == ed
+                            && old_sa == sa
+                            && old_ea == ea
+                            && completed_at == next_completed
+                            && old_remind == next_remind
+                            && old_link == next_link;
+
+                        if unchanged {
+                            continue;
+                        }
 
                         tx.execute(
                             "UPDATE todos
@@ -420,13 +542,13 @@ impl SyncEngine {
                                  start_at = ?7,
                                  end_at = ?8,
                                  completed_at = ?9,
-                                 remind_before_minutes = CASE WHEN ?10 = 1 THEN NULL ELSE remind_before_minutes END,
-                                 link = CASE WHEN length(trim(?12)) > 0 THEN trim(?12) ELSE link END,
-                                 updated_at = ?11
+                                 remind_before_minutes = ?10,
+                                 link = ?11,
+                                 updated_at = ?12
                              WHERE id = ?1",
                             params![
                                 todo_id,
-                                item.title.trim(),
+                                incoming_title,
                                 item.kind.as_str(),
                                 sk,
                                 sd,
@@ -434,9 +556,9 @@ impl SyncEngine {
                                 sa,
                                 ea,
                                 next_completed,
-                                i64::from(clear_reminder),
+                                next_remind,
+                                next_link,
                                 now,
-                                item.link,
                             ],
                         )?;
                         updated += 1;
@@ -483,6 +605,7 @@ impl SyncEngine {
     /// Re-evaluates all enabled `sync_rules` against existing uncompleted external todos.
     pub fn apply_rules_to_existing(db: &Database) -> Result<ApplySyncRulesReport, DomainError> {
         let settings = db.get_settings()?;
+        let compiled_rules = compile_sync_rules(&settings.sync_rules);
         let now = Utc::now().timestamp();
         let mut matched = 0usize;
         let mut updated = 0usize;
@@ -542,8 +665,8 @@ impl SyncEngine {
                 } else {
                     TodoKind::Task
                 };
-                let Some(hit) = match_sync_rules(
-                    &settings.sync_rules,
+                let Some(hit) = match_compiled_sync_rules(
+                    &compiled_rules,
                     &source_id,
                     kind,
                     &title,
@@ -891,5 +1014,56 @@ mod tests {
         assert_eq!(todos[0].remind_before_minutes, Some(15));
         // Persisted notes stays clean (only Location, never polluted by Outlook body)
         assert_eq!(todos[0].notes, "Room 302");
+    }
+
+    #[test]
+    fn sync_skips_unchanged_external_items_without_counting_updates() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO sources (id, name, source_type, enabled, config_json, created_at, updated_at)
+                 VALUES ('src-ics', 'ICS', 'ics', 1, '{}', ?1, ?1)",
+                params![now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let items = vec![ExternalTodo {
+            external_id: "stable-1".into(),
+            title: "Weekly Standup".into(),
+            notes: "".into(),
+            match_body: String::new(),
+            link: "https://meet.example.com/standup".into(),
+            kind: TodoKind::Meeting,
+            schedule: Schedule::Timed {
+                start_at: now + 3600,
+                end_at: Some(now + 5400),
+            },
+            important: None,
+            urgent: None,
+        }];
+
+        let r1 = SyncEngine::apply_payload(
+            &db,
+            "src-ics",
+            SyncPayload::FullSnapshot(items.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!((r1.created, r1.updated, r1.deleted), (1, 0, 0));
+
+        // Second identical sync should be a complete no-op (updated == 0)
+        let r2 = SyncEngine::apply_payload(
+            &db,
+            "src-ics",
+            SyncPayload::FullSnapshot(items),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!((r2.created, r2.updated, r2.deleted), (0, 0, 0));
     }
 }

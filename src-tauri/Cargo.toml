@@ -53,3 +53,8 @@ windows = { version = "0.58", features = [
     "Win32_System_Registry",
     "Win32_System_Variant",
 ] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
