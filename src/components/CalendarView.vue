@@ -75,6 +75,77 @@ const expandedCalendar = computed(() =>
   ),
 );
 
+const calendarIndex = computed(() => {
+  const singleDayByDate = new Map<string, Todo[]>();
+  const singleDayAllDayByDate = new Map<string, Todo[]>();
+  const timedByDate = new Map<string, Todo[]>();
+  const multiDayAllDay: Todo[] = [];
+
+  for (const item of expandedCalendar.value.items) {
+    if (item.schedule.kind === 'none') continue;
+    if (item.schedule.kind === 'all_day') {
+      if (item.schedule.start_date === item.schedule.end_date) {
+        const d = item.schedule.start_date;
+        const singleList = singleDayByDate.get(d);
+        if (singleList) singleList.push(item);
+        else singleDayByDate.set(d, [item]);
+
+        const allDayList = singleDayAllDayByDate.get(d);
+        if (allDayList) allDayList.push(item);
+        else singleDayAllDayByDate.set(d, [item]);
+      } else {
+        multiDayAllDay.push(item);
+      }
+    } else {
+      const d = formatLocalDate(new Date(item.schedule.start_at * 1000));
+      const singleList = singleDayByDate.get(d);
+      if (singleList) singleList.push(item);
+      else singleDayByDate.set(d, [item]);
+
+      const timedList = timedByDate.get(d);
+      if (timedList) timedList.push(item);
+      else timedByDate.set(d, [item]);
+    }
+  }
+
+  for (const list of singleDayByDate.values()) {
+    list.sort((a, b) => {
+      if (a.schedule.kind === 'all_day' && b.schedule.kind === 'timed') return -1;
+      if (a.schedule.kind === 'timed' && b.schedule.kind === 'all_day') return 1;
+      if (a.schedule.kind === 'timed' && b.schedule.kind === 'timed') {
+        return a.schedule.start_at - b.schedule.start_at;
+      }
+      return a.created_at - b.created_at;
+    });
+  }
+
+  for (const list of timedByDate.values()) {
+    list.sort((a, b) => {
+      const sa = a.schedule.kind === 'timed' ? a.schedule.start_at : 0;
+      const sb = b.schedule.kind === 'timed' ? b.schedule.start_at : 0;
+      return sa - sb;
+    });
+  }
+
+  multiDayAllDay.sort((a, b) => {
+    const sa = a.schedule.kind === 'all_day' ? a.schedule.start_date : '';
+    const sb = b.schedule.kind === 'all_day' ? b.schedule.start_date : '';
+    if (sa !== sb) return sa.localeCompare(sb);
+    const ea = a.schedule.kind === 'all_day' ? a.schedule.end_date : '';
+    const eb = b.schedule.kind === 'all_day' ? b.schedule.end_date : '';
+    return eb.localeCompare(ea);
+  });
+
+  return {
+    singleDayByDate,
+    singleDayAllDayByDate,
+    timedByDate,
+    multiDayAllDay,
+  };
+});
+
+const EMPTY_TODOS: Todo[] = [];
+
 function isProjectedTodo(todo: Todo): boolean {
   return expandedCalendar.value.projectedSourceMap.has(todo.id);
 }
@@ -274,6 +345,7 @@ const monthWeeks = computed(() => {
     days: MonthCell[];
     spans: SpanBar[];
     laneCount: number;
+    reservedLanes: number[];
   }> = [];
 
   for (let w = 0; w < 6; w++) {
@@ -291,23 +363,14 @@ const monthWeeks = computed(() => {
     const weekStartStr = days[0].dateStr;
     const weekEndStr = days[6].dateStr;
 
-    const multiDayTodos = expandedCalendar.value.items
-      .filter((t) => {
-        if (t.schedule.kind !== 'all_day') return false;
-        if (t.schedule.start_date === t.schedule.end_date) return false;
-        return t.schedule.end_date >= weekStartStr && t.schedule.start_date <= weekEndStr;
-      })
-      .sort((a, b) => {
-        const sa = a.schedule.kind === 'all_day' ? a.schedule.start_date : '';
-        const sb = b.schedule.kind === 'all_day' ? b.schedule.start_date : '';
-        if (sa !== sb) return sa.localeCompare(sb);
-        const ea = a.schedule.kind === 'all_day' ? a.schedule.end_date : '';
-        const eb = b.schedule.kind === 'all_day' ? b.schedule.end_date : '';
-        return eb.localeCompare(ea);
-      });
+    const multiDayTodos = calendarIndex.value.multiDayAllDay.filter((t) => {
+      if (t.schedule.kind !== 'all_day') return false;
+      return t.schedule.end_date >= weekStartStr && t.schedule.start_date <= weekEndStr;
+    });
 
     const laneOccupied: boolean[][] = [];
     const spans: SpanBar[] = [];
+    const reservedLanes = Array(7).fill(0) as number[];
     for (const todo of multiDayTodos) {
       if (todo.schedule.kind !== 'all_day') continue;
       const startDate = todo.schedule.start_date;
@@ -327,7 +390,10 @@ const monthWeeks = computed(() => {
           }
         }
         if (fits) {
-          for (let c = colStart; c <= colEnd; c++) laneOccupied[lane][c] = true;
+          for (let c = colStart; c <= colEnd; c++) {
+            laneOccupied[lane][c] = true;
+            if (lane + 1 > reservedLanes[c]) reservedLanes[c] = lane + 1;
+          }
           break;
         }
         lane++;
@@ -348,39 +414,15 @@ const monthWeeks = computed(() => {
       days,
       spans,
       laneCount: laneOccupied.length,
+      reservedLanes,
     });
   }
 
   return weeks;
 });
 
-function reservedLanesForColumn(spans: SpanBar[], colIdx: number): number {
-  let maxLane = 0;
-  for (const bar of spans) {
-    if (colIdx >= bar.colStart && colIdx < bar.colStart + bar.colSpan) {
-      maxLane = Math.max(maxLane, bar.lane + 1);
-    }
-  }
-  return maxLane;
-}
-
 function singleDayTodosOnDate(dateStr: string): Todo[] {
-  return expandedCalendar.value.items
-    .filter((t) => {
-      if (t.schedule.kind === 'none') return false;
-      if (t.schedule.kind === 'all_day') {
-        return t.schedule.start_date === t.schedule.end_date && t.schedule.start_date === dateStr;
-      }
-      return formatLocalDate(new Date(t.schedule.start_at * 1000)) === dateStr;
-    })
-    .sort((a, b) => {
-      if (a.schedule.kind === 'all_day' && b.schedule.kind === 'timed') return -1;
-      if (a.schedule.kind === 'timed' && b.schedule.kind === 'all_day') return 1;
-      if (a.schedule.kind === 'timed' && b.schedule.kind === 'timed') {
-        return a.schedule.start_at - b.schedule.start_at;
-      }
-      return a.created_at - b.created_at;
-    });
+  return calendarIndex.value.singleDayByDate.get(dateStr) ?? EMPTY_TODOS;
 }
 
 // --- Multi-day (Week / 3-Day) & Day View Timelines ---
@@ -409,27 +451,20 @@ const multiDays = computed(() => {
 
 const multiDaySpans = computed(() => {
   const days = multiDays.value;
-  if (days.length === 0) return { spans: [] as SpanBar[], laneCount: 0 };
+  if (days.length === 0) {
+    return { spans: [] as SpanBar[], laneCount: 0, reservedLanes: [] as number[] };
+  }
   const rangeStart = days[0].dateStr;
   const rangeEnd = days[days.length - 1].dateStr;
 
-  const multiDayTodos = expandedCalendar.value.items
-    .filter((item) => {
-      if (item.schedule.kind !== 'all_day') return false;
-      if (item.schedule.start_date === item.schedule.end_date) return false;
-      return item.schedule.end_date >= rangeStart && item.schedule.start_date <= rangeEnd;
-    })
-    .sort((a, b) => {
-      const sa = a.schedule.kind === 'all_day' ? a.schedule.start_date : '';
-      const sb = b.schedule.kind === 'all_day' ? b.schedule.start_date : '';
-      if (sa !== sb) return sa.localeCompare(sb);
-      const ea = a.schedule.kind === 'all_day' ? a.schedule.end_date : '';
-      const eb = b.schedule.kind === 'all_day' ? b.schedule.end_date : '';
-      return eb.localeCompare(ea);
-    });
+  const multiDayTodos = calendarIndex.value.multiDayAllDay.filter((item) => {
+    if (item.schedule.kind !== 'all_day') return false;
+    return item.schedule.end_date >= rangeStart && item.schedule.start_date <= rangeEnd;
+  });
 
   const laneOccupied: boolean[][] = [];
   const spans: SpanBar[] = [];
+  const reservedLanes = Array(days.length).fill(0) as number[];
   for (const todo of multiDayTodos) {
     if (todo.schedule.kind !== 'all_day') continue;
     const startDate = todo.schedule.start_date;
@@ -451,7 +486,10 @@ const multiDaySpans = computed(() => {
         }
       }
       if (fits) {
-        for (let c = colStart; c <= colEnd; c++) laneOccupied[lane][c] = true;
+        for (let c = colStart; c <= colEnd; c++) {
+          laneOccupied[lane][c] = true;
+          if (lane + 1 > reservedLanes[c]) reservedLanes[c] = lane + 1;
+        }
         break;
       }
       lane++;
@@ -467,59 +505,44 @@ const multiDaySpans = computed(() => {
     });
   }
 
-  return { spans, laneCount: laneOccupied.length };
+  return { spans, laneCount: laneOccupied.length, reservedLanes };
 });
 
 function singleDayAllDayTodosOnDate(dateStr: string): Todo[] {
-  return expandedCalendar.value.items.filter(
-    (t) =>
-      t.schedule.kind === 'all_day' &&
-      t.schedule.start_date === t.schedule.end_date &&
-      t.schedule.start_date === dateStr,
-  );
+  return calendarIndex.value.singleDayAllDayByDate.get(dateStr) ?? EMPTY_TODOS;
 }
 
-function allDayTodosOnDate(dateStr: string): Todo[] {
-  return expandedCalendar.value.items.filter(
+const activeDayAllDayTodos = computed(() => {
+  if (props.mode !== 'day') return EMPTY_TODOS;
+  const dateStr = activeDayStr.value;
+  const singles = calendarIndex.value.singleDayAllDayByDate.get(dateStr) ?? EMPTY_TODOS;
+  const multis = calendarIndex.value.multiDayAllDay.filter(
     (t) =>
       t.schedule.kind === 'all_day' &&
       dateStr >= t.schedule.start_date &&
       dateStr <= t.schedule.end_date,
   );
-}
+  return multis.length === 0 ? singles : [...multis, ...singles];
+});
 
 interface PositionedTimedTodo {
   todo: Todo;
+  startMin: number;
   topPx: number;
   heightPx: number;
   colIndex: number;
   totalCols: number;
 }
 
-function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedTodo[] {
-  const items = expandedCalendar.value.items
-    .filter(
-      (t) =>
-        t.schedule.kind === 'timed' &&
-        formatLocalDate(new Date(t.schedule.start_at * 1000)) === dateStr,
-    )
-    .sort((a, b) => {
-      const sa = a.schedule.kind === 'timed' ? a.schedule.start_at : 0;
-      const sb = b.schedule.kind === 'timed' ? b.schedule.start_at : 0;
-      return sa - sb;
-    });
-
+function layoutTimedTodos(items: Todo[], hourHeight: number): PositionedTimedTodo[] {
+  if (items.length === 0) return [];
   const blocks = items.map((todo) => {
     const s = todo.schedule as Extract<Schedule, { kind: 'timed' }>;
     const startDt = new Date(s.start_at * 1000);
     const startMin = startDt.getHours() * 60 + startDt.getMinutes();
     const durationMin =
       s.end_at !== null ? Math.max(15, Math.round((s.end_at - s.start_at) / 60)) : 30;
-    const defaultEndMin = Math.min(24 * 60, startMin + durationMin);
-    const endMin =
-      resizingBlock.value && resizingBlock.value.todoId === todo.id
-        ? resizingBlock.value.endMin
-        : defaultEndMin;
+    const endMin = Math.min(24 * 60, startMin + durationMin);
     return { todo, startMin, endMin };
   });
 
@@ -536,6 +559,7 @@ function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedT
     }
     positioned.push({
       todo: b.todo,
+      startMin: b.startMin,
       topPx: (b.startMin / 60) * hourHeight,
       heightPx: Math.max(26, ((b.endMin - b.startMin) / 60) * hourHeight),
       colIndex: col,
@@ -556,6 +580,38 @@ function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedT
   }
 
   return positioned;
+}
+
+const baseTimedLayoutsByDate = computed(() => {
+  const map = new Map<string, PositionedTimedTodo[]>();
+  if (props.mode === 'month') return map;
+  const hourHeight = props.mode === 'day' ? DAY_HOUR_HEIGHT : WEEK_HOUR_HEIGHT;
+  const dates =
+    props.mode === 'day' ? [activeDayStr.value] : multiDays.value.map((d) => d.dateStr);
+  for (const dateStr of dates) {
+    const items = calendarIndex.value.timedByDate.get(dateStr);
+    if (items && items.length > 0) {
+      map.set(dateStr, layoutTimedTodos(items, hourHeight));
+    }
+  }
+  return map;
+});
+
+const EMPTY_POSITIONED: PositionedTimedTodo[] = [];
+
+function timedTodosOnDate(dateStr: string, hourHeight: number): PositionedTimedTodo[] {
+  const base = baseTimedLayoutsByDate.value.get(dateStr) ?? EMPTY_POSITIONED;
+  const activeResize = resizingBlock.value;
+  if (!activeResize || base.length === 0) return base;
+  const idx = base.findIndex((item) => item.todo.id === activeResize.todoId);
+  if (idx === -1) return base;
+  const next = [...base];
+  const target = base[idx];
+  next[idx] = {
+    ...target,
+    heightPx: Math.max(26, ((activeResize.endMin - target.startMin) / 60) * hourHeight),
+  };
+  return next;
 }
 
 function formatMinHm(mins: number): string {
@@ -948,9 +1004,9 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
 
             <!-- Reserve vertical space only for multi-day bars covering this column -->
             <div
-              v-if="reservedLanesForColumn(week.spans, colIdx) > 0"
+              v-if="week.reservedLanes[colIdx] > 0"
               class="shrink-0"
-              :style="{ height: `${reservedLanesForColumn(week.spans, colIdx) * 20}px` }"
+              :style="{ height: `${week.reservedLanes[colIdx] * 20}px` }"
             />
 
             <div class="no-scrollbar min-h-0 min-w-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto">
@@ -1103,9 +1159,9 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         >
           <!-- Reserve vertical space for continuous multi-day spanning bars -->
           <div
-            v-if="reservedLanesForColumn(multiDaySpans.spans, colIdx) > 0"
+            v-if="multiDaySpans.reservedLanes[colIdx] > 0"
             class="shrink-0"
-            :style="{ height: `${reservedLanesForColumn(multiDaySpans.spans, colIdx) * 20}px` }"
+            :style="{ height: `${multiDaySpans.reservedLanes[colIdx] * 20}px` }"
           />
 
           <div class="no-scrollbar max-h-14 space-y-0.5 overflow-x-hidden overflow-y-auto">
@@ -1323,7 +1379,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
         <span class="mt-0.5 w-10 shrink-0 text-[10px] font-medium text-[var(--ink-muted)]">{{ t('calendar.allDay') }}</span>
         <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <div
-            v-for="todo in allDayTodosOnDate(activeDayStr)"
+            v-for="todo in activeDayAllDayTodos"
             :key="todo.id"
             :draggable="!isProjectedTodo(todo)"
             :title="todoTooltip(todo)"
@@ -1352,7 +1408,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             </button>
           </div>
           <span
-            v-if="allDayTodosOnDate(activeDayStr).length === 0"
+            v-if="activeDayAllDayTodos.length === 0"
             class="text-[11px] text-[var(--ink-muted)]"
           >
             {{ t('calendar.noAllDay') }}
