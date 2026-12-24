@@ -36,6 +36,17 @@ fn resolve_data_dir(app: &tauri::App) -> std::path::PathBuf {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Keep background thread pool lean for an always-on desktop widget
+    let _tokio_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+        .ok();
+    if let Some(ref rt) = _tokio_rt {
+        tauri::async_runtime::set(rt.handle().clone());
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let _ = commands::show_main_window(app);

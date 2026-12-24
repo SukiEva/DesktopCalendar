@@ -23,7 +23,13 @@ impl Database {
             let _ = std::fs::create_dir_all(parent);
         }
         let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA cache_size = -1024;
+             PRAGMA wal_autocheckpoint = 200;
+             PRAGMA temp_store = FILE;",
+        )?;
         let db = Self {
             conn: Mutex::new(conn),
         };
