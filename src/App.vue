@@ -46,6 +46,7 @@ import {
   onTodosChanged,
   onWindowModeChanged,
   openExternalUrl,
+  rescheduleTodos,
   saveWindowLayout,
   type ReminderNotificationPayload,
   setWindowLocked,
@@ -130,6 +131,8 @@ function dismissReminder(id: string) {
 }
 const isMaximizedOrFullscreen = ref(false);
 let unlistenResized: (() => void) | null = null;
+let resizeStateTimer: number | null = null;
+let opacitySaveTimer: number | null = null;
 
 async function syncWindowFullscreenState() {
   if (!isTauriRuntime()) return;
@@ -297,6 +300,7 @@ async function handlePostponeOverdueToToday() {
     const nowDt = new Date();
     const todayStr = formatLocalDate(nowDt);
     const list = [...overdueTasks.value];
+    const batch: Array<{ id: string; schedule: Schedule }> = [];
     for (const item of list) {
       if (item.schedule.kind === 'all_day') {
         const oldStart = new Date(`${item.schedule.start_date}T00:00:00`);
@@ -306,7 +310,7 @@ async function handlePostponeOverdueToToday() {
           Math.round((oldEnd.getTime() - oldStart.getTime()) / 86_400_000),
         );
         const nextEnd = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + spanDays);
-        await updateTodo({
+        batch.push({
           id: item.id,
           schedule: {
             kind: 'all_day',
@@ -327,7 +331,7 @@ async function handlePostponeOverdueToToday() {
         const nextStartSec = Math.floor(nextStart.getTime() / 1000);
         const duration =
           item.schedule.end_at !== null ? item.schedule.end_at - item.schedule.start_at : null;
-        await updateTodo({
+        batch.push({
           id: item.id,
           schedule: {
             kind: 'timed',
@@ -337,7 +341,12 @@ async function handlePostponeOverdueToToday() {
         });
       }
     }
-    await refreshTodos();
+    if (batch.length > 0) {
+      await rescheduleTodos(batch);
+      if (!isTauriRuntime()) {
+        await refreshTodos(false);
+      }
+    }
   } finally {
     postponingOverdue.value = false;
   }
@@ -364,10 +373,39 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
-async function refreshTodos() {
-  const [todoList, sourceList] = await Promise.all([listTodos(true), listSources()]);
-  todos.value = todoList;
-  sources.value = sourceList;
+let refreshInFlight: Promise<void> | null = null;
+let refreshQueued = false;
+let refreshQueuedWithSources = false;
+
+async function refreshTodos(includeSources = true) {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    if (includeSources) refreshQueuedWithSources = true;
+    return refreshInFlight;
+  }
+  const run = async (withSources: boolean) => {
+    if (withSources) {
+      const [todoList, sourceList] = await Promise.all([listTodos(true), listSources()]);
+      todos.value = todoList;
+      sources.value = sourceList;
+    } else {
+      todos.value = await listTodos(true);
+    }
+  };
+  refreshInFlight = (async () => {
+    try {
+      await run(includeSources);
+      while (refreshQueued) {
+        const nextWithSources = refreshQueuedWithSources;
+        refreshQueued = false;
+        refreshQueuedWithSources = false;
+        await run(nextWithSources);
+      }
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
 }
 
 async function handleManualRefresh() {
@@ -412,8 +450,10 @@ onMounted(async () => {
   leftTab.value = settings.window.left_tab;
   calendarMode.value = settings.window.calendar_view;
 
-  await refreshTodos();
-  unlistenTodos = await onTodosChanged(refreshTodos);
+  await refreshTodos(true);
+  unlistenTodos = await onTodosChanged(() => {
+    void refreshTodos(false);
+  });
   unlistenWindowMode = await onWindowModeChanged((mode) => {
     windowMode.value = mode;
   });
@@ -427,7 +467,11 @@ onMounted(async () => {
   await syncWindowFullscreenState();
   if (isTauriRuntime()) {
     unlistenResized = await getCurrentWindow().onResized(() => {
-      syncWindowFullscreenState();
+      if (resizeStateTimer !== null) window.clearTimeout(resizeStateTimer);
+      resizeStateTimer = window.setTimeout(() => {
+        resizeStateTimer = null;
+        void syncWindowFullscreenState();
+      }, 150);
     });
   }
 });
@@ -440,6 +484,8 @@ onUnmounted(() => {
   unlistenResized?.();
   mediaQuery?.removeEventListener('change', handleSystemThemeChange);
   if (nowTickTimer !== null) window.clearInterval(nowTickTimer);
+  if (resizeStateTimer !== null) window.clearTimeout(resizeStateTimer);
+  if (opacitySaveTimer !== null) window.clearTimeout(opacitySaveTimer);
   window.removeEventListener('keydown', handleGlobalKeydown);
   window.removeEventListener('mousedown', handleOutsideOpacityClick);
 });
@@ -509,7 +555,7 @@ function themeButtonTitle(): string {
 async function handleCreate(input: CreateTodoInput) {
   await createTodo(input);
   todoModal.value = null;
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 function openCreateModal(draft: Partial<CreateTodoInput>) {
@@ -522,18 +568,18 @@ function openEditModal(todo: Todo) {
 
 async function handleToggleComplete(id: string, completed: boolean) {
   await toggleTodoComplete(id, completed);
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 async function handleMoveQuadrant(id: string, q: Quadrant) {
   const flags = quadrantFlags(q);
   await updateTodo({ id, important: flags.important, urgent: flags.urgent });
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 async function handleReschedule(id: string, schedule: Schedule) {
   await updateTodo({ id, schedule });
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 async function handleDelete(id: string) {
@@ -541,13 +587,13 @@ async function handleDelete(id: string) {
   if (todoModal.value?.mode === 'edit' && todoModal.value.todo.id === id) {
     todoModal.value = null;
   }
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 async function handleSaveTodo(input: UpdateTodoInput) {
   await updateTodo(input);
   todoModal.value = null;
-  await refreshTodos();
+  if (!isTauriRuntime()) await refreshTodos(false);
 }
 
 async function handleToggleWindowMode() {
@@ -560,11 +606,24 @@ async function handleToggleLocked() {
   await setWindowLocked(locked.value);
 }
 
-async function handleOpacityChange(e: Event) {
+function handleOpacityInput(e: Event) {
   const val = Number((e.target as HTMLInputElement).value);
   opacity.value = val;
   document.documentElement.style.setProperty('--bg-alpha', String(val));
-  await setWindowOpacity(val);
+  if (opacitySaveTimer !== null) window.clearTimeout(opacitySaveTimer);
+  opacitySaveTimer = window.setTimeout(() => {
+    opacitySaveTimer = null;
+    void setWindowOpacity(val);
+  }, 200);
+}
+
+function handleOpacityCommit(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value);
+  if (opacitySaveTimer !== null) {
+    window.clearTimeout(opacitySaveTimer);
+    opacitySaveTimer = null;
+  }
+  void setWindowOpacity(val);
 }
 
 function startResize(e: MouseEvent) {
@@ -618,12 +677,13 @@ function toggleRightCollapse() {
 <template>
   <div class="relative h-full w-full">
     <div
-      class="flex h-full w-full flex-col overflow-hidden text-[var(--ink)] backdrop-blur-xl transition-colors"
-      :class="
+      class="flex h-full w-full flex-col overflow-hidden text-[var(--ink)] transition-colors"
+      :class="[
+        opacity < 0.99 ? 'backdrop-blur-xl' : '',
         isMaximizedOrFullscreen
           ? 'rounded-none border-0'
-          : 'rounded-2xl border border-[var(--border-strong)]'
-      "
+          : 'rounded-2xl border border-[var(--border-strong)]',
+      ]"
       :style="{
         backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
         boxShadow: isMaximizedOrFullscreen ? 'none' : 'var(--shadow-window)',
@@ -742,7 +802,8 @@ function toggleRightCollapse() {
                 step="0.02"
                 :value="opacity"
                 class="h-1 flex-1 cursor-pointer accent-[var(--accent)]"
-                @input="handleOpacityChange"
+                @input="handleOpacityInput"
+                @change="handleOpacityCommit"
               />
               <span class="tabular-nums w-8 shrink-0 text-right text-[10px] font-medium text-[var(--ink-muted)]">
                 {{ Math.round(opacity * 100) }}%

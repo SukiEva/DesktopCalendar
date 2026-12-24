@@ -25,8 +25,10 @@ import {
 } from '@/utils/dragState';
 import {
   buildChildrenMap,
-  getSubtreeStats,
+  buildSubtreeStatsMap,
   hasMatchingDescendant,
+  scheduleSortKey,
+  type SubtreeStats,
 } from '@/utils/todoTree';
 import {
   deriveQuadrant,
@@ -59,6 +61,8 @@ const expandedIds = ref<Set<string>>(new Set());
 
 const todosById = computed(() => new Map(props.todos.map((item) => [item.id, item])));
 const childrenMap = computed(() => buildChildrenMap(props.todos));
+const subtreeStatsMap = computed(() => buildSubtreeStatsMap(childrenMap.value));
+const EMPTY_STATS: SubtreeStats = { completed: 0, total: 0 };
 
 function isExpanded(id: string): boolean {
   return Boolean(props.searching) || expandedIds.value.has(id);
@@ -74,8 +78,8 @@ function toggleExpand(id: string) {
   expandedIds.value = next;
 }
 
-function statsFor(id: string) {
-  return getSubtreeStats(id, childrenMap.value);
+function statsFor(id: string): SubtreeStats {
+  return subtreeStatsMap.value.get(id) ?? EMPTY_STATS;
 }
 
 function openCreateSubtask(parent: Todo) {
@@ -135,14 +139,6 @@ const QUADRANTS = computed<
   },
 ]);
 
-function scheduleSortKey(todo: Todo): number {
-  if (todo.schedule.kind === 'timed') return todo.schedule.start_at;
-  if (todo.schedule.kind === 'all_day') {
-    return Math.floor(new Date(`${todo.schedule.start_date}T00:00:00`).getTime() / 1000);
-  }
-  return Number.MAX_SAFE_INTEGER;
-}
-
 function isInRecentScope(todo: Todo, next7Str: string): boolean {
   if (todo.schedule.kind === 'none') return true;
   const dateStr =
@@ -165,6 +161,7 @@ const grouped = computed(() => {
   const useRecent = scope.value === 'recent' && !props.searching;
 
   const buckets: Record<Quadrant, Todo[]> = { Q1: [], Q2: [], Q3: [], Q4: [] };
+  const sortKeys = new Map<string, number>();
   for (const todo of props.todos) {
     if (todo.parent_id && todosById.value.has(todo.parent_id)) continue;
     if (!showCompleted.value && todo.completed_at !== null) continue;
@@ -175,12 +172,13 @@ const grouped = computed(() => {
     ) {
       continue;
     }
+    sortKeys.set(todo.id, scheduleSortKey(todo));
     buckets[deriveQuadrant(todo)].push(todo);
   }
   for (const q of ['Q1', 'Q2', 'Q3', 'Q4'] as Quadrant[]) {
     buckets[q].sort((a, b) => {
-      const ka = scheduleSortKey(a);
-      const kb = scheduleSortKey(b);
+      const ka = sortKeys.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const kb = sortKeys.get(b.id) ?? Number.MAX_SAFE_INTEGER;
       if (ka !== kb) return ka - kb;
       return b.created_at - a.created_at;
     });
@@ -429,6 +427,7 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
               v-if="statsFor(todo.id).total > 0 && isExpanded(todo.id)"
               :parent-id="todo.id"
               :children-map="childrenMap"
+              :subtree-stats-map="subtreeStatsMap"
               :expanded-ids="expandedIds"
               :auto-expand="Boolean(searching)"
               @toggle-expand="toggleExpand"

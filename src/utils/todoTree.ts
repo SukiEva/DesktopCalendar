@@ -11,21 +11,30 @@ export interface ParentOption {
   depth: number;
 }
 
-function scheduleSortKey(todo: Todo): number {
+export function scheduleSortKey(todo: Todo): number {
   if (todo.schedule.kind === 'timed') return todo.schedule.start_at;
   if (todo.schedule.kind === 'all_day') {
-    return Math.floor(new Date(`${todo.schedule.start_date}T00:00:00`).getTime() / 1000);
+    const s = todo.schedule.start_date;
+    const y = Number(s.slice(0, 4));
+    const m = Number(s.slice(5, 7));
+    const d = Number(s.slice(8, 10));
+    return Math.floor(new Date(y, m - 1, d).getTime() / 1000);
   }
   return Number.MAX_SAFE_INTEGER;
 }
 
 export function sortSubtasks(items: Todo[]): Todo[] {
+  if (items.length <= 1) return [...items];
+  const keys = new Map<string, number>();
+  for (const item of items) {
+    keys.set(item.id, scheduleSortKey(item));
+  }
   return [...items].sort((a, b) => {
     const aDone = a.completed_at !== null ? 1 : 0;
     const bDone = b.completed_at !== null ? 1 : 0;
     if (aDone !== bDone) return aDone - bDone;
-    const ka = scheduleSortKey(a);
-    const kb = scheduleSortKey(b);
+    const ka = keys.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+    const kb = keys.get(b.id) ?? Number.MAX_SAFE_INTEGER;
     if (ka !== kb) return ka - kb;
     return b.created_at - a.created_at;
   });
@@ -46,6 +55,43 @@ export function buildChildrenMap(todos: Todo[]): Map<string, Todo[]> {
     map.set(key, sortSubtasks(list));
   }
   return map;
+}
+
+export function buildSubtreeStatsMap(
+  childrenMap: Map<string, Todo[]>,
+): Map<string, SubtreeStats> {
+  const memo = new Map<string, SubtreeStats>();
+  const visiting = new Set<string>();
+
+  function compute(id: string): SubtreeStats {
+    const cached = memo.get(id);
+    if (cached) return cached;
+    if (visiting.has(id)) return { completed: 0, total: 0 };
+    visiting.add(id);
+
+    const kids = childrenMap.get(id);
+    let completed = 0;
+    let total = 0;
+    if (kids) {
+      for (const kid of kids) {
+        total += 1;
+        if (kid.completed_at !== null) completed += 1;
+        const sub = compute(kid.id);
+        completed += sub.completed;
+        total += sub.total;
+      }
+    }
+
+    visiting.delete(id);
+    const result = { completed, total };
+    memo.set(id, result);
+    return result;
+  }
+
+  for (const parentId of childrenMap.keys()) {
+    compute(parentId);
+  }
+  return memo;
 }
 
 export function getSubtreeStats(

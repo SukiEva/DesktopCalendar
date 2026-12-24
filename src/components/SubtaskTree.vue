@@ -14,7 +14,7 @@ import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
 import { formatRecurrenceLabel } from '@/utils/recurrence';
-import { getSubtreeStats } from '@/utils/todoTree';
+import { getSubtreeStats, type SubtreeStats } from '@/utils/todoTree';
 import { formatTimeHm, type Todo } from '@/types/domain';
 
 defineOptions({ name: 'SubtaskTree' });
@@ -23,6 +23,7 @@ const props = withDefaults(
   defineProps<{
     parentId: string;
     childrenMap: Map<string, Todo[]>;
+    subtreeStatsMap?: Map<string, SubtreeStats>;
     expandedIds: Set<string>;
     autoExpand?: boolean;
     depth?: number;
@@ -47,7 +48,12 @@ function isExpanded(id: string): boolean {
   return props.autoExpand || props.expandedIds.has(id);
 }
 
-function statsFor(id: string) {
+const EMPTY_STATS: SubtreeStats = { completed: 0, total: 0 };
+
+function statsFor(id: string): SubtreeStats {
+  if (props.subtreeStatsMap) {
+    return props.subtreeStatsMap.get(id) ?? EMPTY_STATS;
+  }
   return getSubtreeStats(id, props.childrenMap);
 }
 
@@ -173,6 +179,7 @@ function onDragEnd(e: DragEvent) {
         v-if="statsFor(item.id).total > 0 && isExpanded(item.id)"
         :parent-id="item.id"
         :children-map="childrenMap"
+        :subtree-stats-map="subtreeStatsMap"
         :expanded-ids="expandedIds"
         :auto-expand="autoExpand"
         :depth="depth + 1"

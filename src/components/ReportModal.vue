@@ -87,6 +87,7 @@ function formatItemLine(todo: Todo, showDate: boolean): string {
 }
 
 const rawMarkdown = computed(() => {
+  if (!props.open) return '';
   const range = getDateRange(period.value);
   const isEn = props.locale === 'en-US';
   const isWeekly = period.value === 'weekly';

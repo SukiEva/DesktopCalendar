@@ -206,12 +206,13 @@ const isEditMode = computed(() => props.state?.mode === 'edit');
 const isFromExternal = computed(
   () => props.state?.mode === 'edit' && Boolean(props.state.todo.source_id),
 );
-const parentOptions = computed(() =>
-  buildParentOptions(
+const parentOptions = computed(() => {
+  if (!props.state) return [];
+  return buildParentOptions(
     props.todos,
-    props.state?.mode === 'edit' ? props.state.todo.id : null,
-  ),
-);
+    props.state.mode === 'edit' ? props.state.todo.id : null,
+  );
+});
 const directSubtasks = computed(() => {
   if (props.state?.mode !== 'edit') return [];
   return buildChildrenMap(props.todos).get(props.state.todo.id) ?? [];

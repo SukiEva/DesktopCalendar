@@ -6,7 +6,12 @@ import { openExternalUrl } from '@/api/tauri';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
 import { formatRecurrenceLabel } from '@/utils/recurrence';
-import { buildChildrenMap, getSubtreeStats } from '@/utils/todoTree';
+import {
+  buildChildrenMap,
+  buildSubtreeStatsMap,
+  scheduleSortKey,
+  type SubtreeStats,
+} from '@/utils/todoTree';
 import {
   deriveQuadrant,
   formatLocalDate,
@@ -46,6 +51,8 @@ const expandedIds = ref<Set<string>>(new Set());
 
 const todosById = computed(() => new Map(props.todos.map((item) => [item.id, item])));
 const childrenMap = computed(() => buildChildrenMap(props.todos));
+const subtreeStatsMap = computed(() => buildSubtreeStatsMap(childrenMap.value));
+const EMPTY_STATS: SubtreeStats = { completed: 0, total: 0 };
 
 function isExpanded(id: string): boolean {
   return Boolean(props.searching) || expandedIds.value.has(id);
@@ -61,8 +68,8 @@ function toggleExpand(id: string) {
   expandedIds.value = next;
 }
 
-function statsFor(id: string) {
-  return getSubtreeStats(id, childrenMap.value);
+function statsFor(id: string): SubtreeStats {
+  return subtreeStatsMap.value.get(id) ?? EMPTY_STATS;
 }
 
 function openCreateSubtask(parent: Todo) {
@@ -132,24 +139,18 @@ const allGroups = computed(() => {
     unscheduled: [],
   };
 
+  const sortKeys = new Map<string, number>();
   for (const todo of props.todos) {
     if (todo.parent_id && todosById.value.has(todo.parent_id)) continue;
     if (todo.completed_at !== null) continue;
+    sortKeys.set(todo.id, scheduleSortKey(todo));
     buckets[classifyTodo(todo, todayStr, tomorrowStr, next7Str)].push(todo);
-  }
-
-  function scheduleTimeKey(todo: Todo): number {
-    if (todo.schedule.kind === 'timed') return todo.schedule.start_at;
-    if (todo.schedule.kind === 'all_day') {
-      return Math.floor(new Date(`${todo.schedule.start_date}T00:00:00`).getTime() / 1000);
-    }
-    return Number.MAX_SAFE_INTEGER;
   }
 
   for (const key of Object.keys(buckets) as GroupKey[]) {
     buckets[key].sort((a, b) => {
-      const ta = scheduleTimeKey(a);
-      const tb = scheduleTimeKey(b);
+      const ta = sortKeys.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const tb = sortKeys.get(b.id) ?? Number.MAX_SAFE_INTEGER;
       if (ta !== tb) return ta - tb;
       const qa = quadrantRank(deriveQuadrant(a));
       const qb = quadrantRank(deriveQuadrant(b));
@@ -384,6 +385,7 @@ function scheduleBadge(todo: Todo): string | null {
               v-if="statsFor(todo.id).total > 0 && isExpanded(todo.id)"
               :parent-id="todo.id"
               :children-map="childrenMap"
+              :subtree-stats-map="subtreeStatsMap"
               :expanded-ids="expandedIds"
               :auto-expand="Boolean(searching)"
               @toggle-expand="toggleExpand"

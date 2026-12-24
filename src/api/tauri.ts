@@ -16,6 +16,7 @@ import {
   type PluginLogEntry,
   type PluginSummary,
   type PluginTestRunOutput,
+  type Schedule,
   type SourceType,
   type SourceView,
   type SystemFont,
@@ -442,6 +443,30 @@ export async function reorderTodos(orderedIds: string[]): Promise<void> {
   previewTodos = previewTodos.map((t) =>
     orderMap.has(t.id) ? { ...t, sort_order: orderMap.get(t.id)! } : t,
   );
+}
+
+export async function rescheduleTodos(
+  items: Array<{ id: string; schedule: Schedule }>,
+): Promise<number> {
+  if (items.length === 0) return 0;
+  if (isTauriRuntime()) {
+    return invoke<number>('reschedule_todos', { items });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const byId = new Map(items.map((i) => [i.id, i.schedule]));
+  let updated = 0;
+  previewTodos = previewTodos.map((t) => {
+    const nextSchedule = byId.get(t.id);
+    if (!nextSchedule) return t;
+    updated += 1;
+    return {
+      ...t,
+      schedule: nextSchedule,
+      remind_before_minutes: nextSchedule.kind === 'timed' ? t.remind_before_minutes : null,
+      updated_at: now,
+    };
+  });
+  return updated;
 }
 
 export async function getSettings(): Promise<AppSettings> {
