@@ -683,18 +683,16 @@ function toggleRightCollapse() {
 </script>
 
 <template>
-  <div class="relative h-full w-full">
+  <div class="relative h-full w-full bg-transparent">
     <div
       class="flex h-full w-full flex-col overflow-hidden text-[var(--ink)] transition-colors"
-      :class="[
-        opacity < 0.99 ? 'backdrop-blur-xl' : '',
+      :class="
         isMaximizedOrFullscreen
           ? 'rounded-none border-0'
-          : 'rounded-2xl border border-[var(--border-strong)]',
-      ]"
+          : 'rounded-2xl border border-[var(--border-strong)]'
+      "
       :style="{
         backgroundColor: `rgba(var(--bg-rgb), ${opacity})`,
-        boxShadow: isMaximizedOrFullscreen ? 'none' : 'var(--shadow-window)',
         textShadow: opacity < 0.72 ? 'var(--glass-text-shadow)' : 'none',
       }"
     >

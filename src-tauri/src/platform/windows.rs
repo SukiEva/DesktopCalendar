@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use tauri::WebviewWindow;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, S_FALSE, S_OK, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+    DWMWA_EXCLUDED_FROM_PEEK, DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -315,6 +318,22 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
                 DWMWA_EXCLUDED_FROM_PEEK,
                 (&exclude as *const BOOL).cast(),
                 std::mem::size_of::<BOOL>() as u32,
+            );
+            // Disable Win11 DWM native rounding & 1px border so transparent WebView2's CSS rounded-2xl
+            // renders cleanly without mismatched corner arcs or square background artifacts.
+            let corner_pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner_pref as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+                std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+            );
+            let border_none: u32 = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_none as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
             );
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let next_ex = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
