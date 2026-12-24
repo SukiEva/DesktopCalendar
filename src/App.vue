@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Bell,
@@ -31,9 +31,17 @@ import {
 import QuadrantView from '@/components/QuadrantView.vue';
 import ListView from '@/components/ListView.vue';
 import CalendarView from '@/components/CalendarView.vue';
-import TodoEditorModal, { type TodoModalState } from '@/components/TodoEditorModal.vue';
-import SourcesModal from '@/components/SourcesModal.vue';
-import ReportModal from '@/components/ReportModal.vue';
+import type { TodoModalState } from '@/components/TodoEditorModal.vue';
+
+const TodoEditorModal = defineAsyncComponent(
+  () => import('@/components/TodoEditorModal.vue'),
+);
+const SourcesModal = defineAsyncComponent(
+  () => import('@/components/SourcesModal.vue'),
+);
+const ReportModal = defineAsyncComponent(
+  () => import('@/components/ReportModal.vue'),
+);
 import {
   createTodo,
   deleteTodo,
@@ -86,8 +94,8 @@ import {
   type WindowMode,
 } from '@/types/domain';
 
-const todos = ref<Todo[]>([]);
-const sources = ref<SourceView[]>([]);
+const todos = shallowRef<Todo[]>([]);
+const sources = shallowRef<SourceView[]>([]);
 const searchQuery = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
 const filtersOpen = ref(false);
@@ -1087,6 +1095,7 @@ function toggleRightCollapse() {
     </div>
 
     <TodoEditorModal
+      v-if="todoModal !== null"
       :state="todoModal"
       :todos="todos"
       @close="todoModal = null"
@@ -1099,6 +1108,7 @@ function toggleRightCollapse() {
     />
 
     <SourcesModal
+      v-if="sourcesOpen"
       :open="sourcesOpen"
       :initial-tab="sourcesInitialTab"
       :theme-mode="themeMode"
@@ -1108,7 +1118,7 @@ function toggleRightCollapse() {
       :font-size="fontSize"
       :locale="currentLocale"
       @close="sourcesOpen = false; sourcesInitialTab = undefined"
-      @synced="refreshTodos"
+      @synced="refreshTodos(true)"
       @update:theme-mode="selectThemeMode"
       @update:light-theme="selectLightTheme"
       @update:dark-theme="selectDarkTheme"
@@ -1118,6 +1128,7 @@ function toggleRightCollapse() {
     />
 
     <ReportModal
+      v-if="reportOpen"
       :open="reportOpen"
       :todos="todos"
       :locale="currentLocale"
