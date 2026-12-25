@@ -355,6 +355,32 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
     Ok(())
 }
 
+/// Hints WebView2 (Runtime 114+) to trim V8/Blink/compositor caches when unfocused/idle
+/// without suspending JS timers or IPC event listeners.
+pub fn set_webview_low_memory(window: &WebviewWindow, low_memory: bool) {
+    let _ = window.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+            ICoreWebView2_19,
+        };
+        use windows_core::Interface;
+
+        let Ok(core_webview) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(webview_19) = core_webview.cast::<ICoreWebView2_19>() else {
+            return;
+        };
+        let level = if low_memory {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let _ = webview_19.SetMemoryUsageTargetLevel(level);
+    });
+}
+
 /// Opens a URL directly via Win32 `ShellExecuteW` without spawning `cmd.exe`,
 /// avoiding console creation, EDR/AV cmd inspection latency, and `&` shell escaping issues.
 pub fn open_external_url(url: &str) -> Result<(), String> {

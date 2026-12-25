@@ -32,6 +32,17 @@ pub fn apply_window_mode(window: &WebviewWindow, mode: WindowMode) -> Result<(),
     }
 }
 
+pub fn set_webview_low_memory(window: &WebviewWindow, low_memory: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_webview_low_memory(window, low_memory);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, low_memory);
+    }
+}
+
 pub fn ensure_notification_aumid(app_id: &str, display_name: &str) {
     #[cfg(target_os = "windows")]
     {

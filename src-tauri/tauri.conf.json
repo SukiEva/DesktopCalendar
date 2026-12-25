@@ -25,7 +25,8 @@
         "minimizable": false,
         "skipTaskbar": true,
         "shadow": false,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --js-flags=--max-old-space-size=64"
       }
     ],
     "security": {

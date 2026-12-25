@@ -115,6 +115,9 @@ pub fn run() {
                     }
                 }
                 let _ = window.set_resizable(!settings.window.locked);
+                if settings.window.mode == crate::domain::WindowMode::Desktop {
+                    platform::set_webview_low_memory(&window, true);
+                }
 
                 // Persist moved/resized bounds with 350ms debounce to avoid high-frequency SQLite writes during drags
                 #[derive(Default)]
@@ -196,6 +199,9 @@ pub fn run() {
                             }
                             bounds_notify.notify_one();
                         }
+                    }
+                    WindowEvent::Focused(focused) => {
+                        platform::set_webview_low_memory(&tracked_window, !focused);
                     }
                     _ => {}
                 });
