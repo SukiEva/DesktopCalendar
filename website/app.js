@@ -5,7 +5,7 @@ const REPO_NAME = 'DesktopCalendar';
 const RELEASES_FALLBACK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const RELEASE_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const REPO_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}`;
-const DEFAULT_VERSION = 'v0.1.2';
+const DEFAULT_VERSION = 'v0.1.13';
 
 const STORAGE_THEME = 'dc_web_theme';
 const STORAGE_LANG = 'dc_web_lang';
@@ -446,9 +446,9 @@ const I18N = {
     'download.portableTag': '免安装',
     'download.macosDesc': 'Universal 安装包（Apple Silicon & Intel）',
     'download.winExeTitle': 'Windows 安装版',
-    'download.winExeDesc': 'NSIS 标准安装程序，支持开机自启与托盘',
+    'download.winExeDesc': 'NSIS 标准安装程序，内置 PecoFence 围栏插件与托盘静默运行',
     'download.winZipTitle': 'Windows 便携版',
-    'download.winZipDesc': '解压即用，内置 portable.flag，数据随目录保存',
+    'download.winZipDesc': '解压即用，内置 portable.flag 与 PecoFence 插件目录，数据随目录保存',
     'download.linuxDesc': '通用 x86_64 AppImage，赋予执行权限即运行',
     'download.viewAllReleases': '查看所有历史版本与更新日志',
 
@@ -629,9 +629,9 @@ const I18N = {
     'download.portableTag': 'Portable',
     'download.macosDesc': 'Universal bundle for Apple Silicon & Intel Macs',
     'download.winExeTitle': 'Windows Installer',
-    'download.winExeDesc': 'Standard NSIS installer with autostart & system tray',
+    'download.winExeDesc': 'NSIS installer with tray silent mode & built-in PecoFence widget plugin',
     'download.winZipTitle': 'Windows Portable',
-    'download.winZipDesc': 'Unzip & run with portable.flag; stores data in ./data/data.db',
+    'download.winZipDesc': 'Unzip & run with portable.flag and built-in PecoFence plugin folder',
     'download.linuxDesc': 'Universal x86_64 AppImage — chmod +x and launch',
     'download.viewAllReleases': 'View all releases & changelogs on GitHub',
 
