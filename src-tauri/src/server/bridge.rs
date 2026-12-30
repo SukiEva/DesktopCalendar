@@ -464,10 +464,130 @@ pub(crate) async fn bridge_handler(
             "outlook_local_available": cfg!(target_os = "windows"),
         }))
         .into_response(),
+        "open_external_url" => {
+            let url: String = match parse_arg(args, "url") {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let trimmed = url.trim().to_string();
+            if trimmed.is_empty() {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "url cannot be empty",
+                );
+            }
+            if let Err(e) = crate::domain::validate_external_url(&trimmed) {
+                return map_domain_err(e);
+            }
+            match tokio::task::spawn_blocking(move || crate::platform::open_external_url(&trimmed))
+                .await
+            {
+                Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+                Ok(Err(msg)) => json_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "OPEN_URL_FAILED",
+                    msg,
+                ),
+                Err(e) => json_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "OPEN_URL_FAILED",
+                    e.to_string(),
+                ),
+            }
+        }
         "list_system_fonts" => match crate::commands::list_system_fonts().await {
             Ok(fonts) => Json(fonts).into_response(),
             Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "FONT_ERROR", e.message),
         },
+        "test_ai_connection" => {
+            let ai: crate::domain::AiSettings = match parse_arg(args, "ai") {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            match crate::commands::test_ai_connection_inner(&state.db, ai).await {
+                Ok(reply) => Json(reply).into_response(),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, "AI_ERROR", e.message),
+            }
+        }
+        "generate_ai_report" => {
+            let period: String = match parse_arg(args, "period") {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let markdown_context: String = match args
+                .get("markdownContext")
+                .or_else(|| args.get("markdown_context"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    json_error(
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_ARGS",
+                        "missing markdownContext",
+                    )
+                }) {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let locale: String = match parse_arg(args, "locale") {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            match crate::commands::generate_ai_report_inner(
+                &state.db,
+                period,
+                markdown_context,
+                locale,
+            )
+            .await
+            {
+                Ok(report) => Json(report).into_response(),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, "AI_ERROR", e.message),
+            }
+        }
+        "check_for_updates" => match crate::commands::check_for_updates_inner(&state.db).await {
+            Ok(res) => Json(res).into_response(),
+            Err(e) => json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "UPDATE_CHECK_FAILED",
+                e.message,
+            ),
+        },
+        "list_plugins" => match &state.registry {
+            Some(reg) => {
+                Json(crate::commands::build_plugin_list_response(&state.db, reg)).into_response()
+            }
+            None => Json(json!({ "plugins": [], "errors": [], "pluginsDir": "" })).into_response(),
+        },
+        "reload_plugins" => match &state.registry {
+            Some(reg) => {
+                reg.reload();
+                Json(crate::commands::build_plugin_list_response(&state.db, reg)).into_response()
+            }
+            None => Json(json!({ "plugins": [], "errors": [], "pluginsDir": "" })).into_response(),
+        },
+        "get_plugin_source_logs" => {
+            let source_id: String = match args
+                .get("sourceId")
+                .or_else(|| args.get("source_id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    json_error(
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_ARGS",
+                        "missing sourceId",
+                    )
+                }) {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            match state.db.get_plugin_sync_logs(&source_id) {
+                Ok(logs) => Json(logs).into_response(),
+                Err(e) => map_domain_err(e),
+            }
+        }
         other => json_error(
             StatusCode::BAD_REQUEST,
             "UNKNOWN_COMMAND",

@@ -720,6 +720,41 @@ mod tests {
         assert_eq!(del_resp.status(), StatusCode::OK);
         assert!(db.list_todos(true).unwrap().is_empty());
 
+        // 7. open_external_url rejects non-http schemes
+        let bad_url_resp = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({
+                "command": "open_external_url",
+                "args": { "url": "javascript:alert(1)" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_url_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // 8. Settings & platform capabilities via bridge
+        let settings_resp = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({ "command": "get_settings", "args": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(settings_resp.status(), StatusCode::OK);
+
+        let caps: serde_json::Value = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({ "command": "get_platform_capabilities", "args": {} }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(caps["os"].is_string());
+
         server_task.abort();
     }
 }

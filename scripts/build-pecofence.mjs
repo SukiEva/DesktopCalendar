@@ -31,6 +31,7 @@ const manifest = {
   author: 'SukiEva',
   minPecoFence: '0.5.6',
   permissions: {
+    clipboard: 'write',
     local: {
       loopback: [
         {

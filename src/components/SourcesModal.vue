@@ -60,6 +60,7 @@ import {
   GITHUB_REPO_URL,
   applySyncRulesToExisting,
   checkForUpdates,
+  copyTextToClipboard,
   createSource,
   deleteSource,
   exportBackupJson,
@@ -1008,7 +1009,7 @@ async function handleOpenPecoFencePluginDir() {
 
 async function copyToken() {
   if (!settings.value) return;
-  await navigator.clipboard.writeText(settings.value.local_push.token);
+  await copyTextToClipboard(settings.value.local_push.token);
   copiedToken.value = true;
   showToast(t('toast.tokenCopied'));
   setTimeout(() => {
@@ -1037,7 +1038,7 @@ function mcpConfigSnippet(): string {
 async function copyMcpConfig() {
   const snippet = mcpConfigSnippet();
   if (!snippet) return;
-  await navigator.clipboard.writeText(snippet);
+  await copyTextToClipboard(snippet);
   copiedMcp.value = true;
   showToast(t('toast.mcpCopied'));
   setTimeout(() => {

@@ -5,6 +5,7 @@ import {
   isPecoFenceRuntime,
   pecofenceInvoke,
   pecofenceOpenExternalUrl,
+  pecofenceWriteClipboard,
   subscribePecoFenceChanges,
 } from '@/api/pecofence';
 import {
@@ -670,6 +671,9 @@ export async function testAiConnection(ai: AiSettings): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>('test_ai_connection', { ai });
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<string>('test_ai_connection', { ai });
+  }
   return 'OK (preview)';
 }
 
@@ -680,6 +684,13 @@ export async function generateAiReport(
 ): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>('generate_ai_report', {
+      period,
+      markdownContext,
+      locale,
+    });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<string>('generate_ai_report', {
       period,
       markdownContext,
       locale,
@@ -807,6 +818,14 @@ export async function importLocalFile(input: {
   return { source_id: id, created: 0, updated: 0, deleted: 0, synced_at: now };
 }
 
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (isPecoFenceRuntime()) {
+    await pecofenceWriteClipboard(text);
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!trimmed) return;
@@ -838,6 +857,9 @@ function isNewerSemver(current: string, latest: string): boolean {
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (isTauriRuntime()) {
     return invoke<UpdateCheckResult>('check_for_updates');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<UpdateCheckResult>('check_for_updates');
   }
   const res = await fetch(
     'https://api.github.com/repos/SukiEva/DesktopCalendar/releases/latest',
@@ -1059,12 +1081,18 @@ export async function listPlugins(): Promise<PluginListResponse> {
   if (isTauriRuntime()) {
     return invoke<PluginListResponse>('list_plugins');
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<PluginListResponse>('list_plugins');
+  }
   return previewPluginListResponse();
 }
 
 export async function reloadPlugins(): Promise<PluginListResponse> {
   if (isTauriRuntime()) {
     return invoke<PluginListResponse>('reload_plugins');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<PluginListResponse>('reload_plugins');
   }
   return previewPluginListResponse();
 }
@@ -1186,6 +1214,9 @@ export async function testPluginSource(
 export async function getPluginSourceLogs(sourceId: string): Promise<PluginLogEntry[]> {
   if (isTauriRuntime()) {
     return invoke<PluginLogEntry[]>('get_plugin_source_logs', { sourceId });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<PluginLogEntry[]>('get_plugin_source_logs', { sourceId });
   }
   return [
     {

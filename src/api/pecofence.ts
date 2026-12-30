@@ -13,6 +13,9 @@ export interface PecoFenceApi {
   fence?: { id: string; width: number; height: number };
   on: (event: string, fn: (data?: unknown) => void) => void;
   open?: (url: string) => Promise<void>;
+  clipboard?: {
+    write?: (text: string) => Promise<void>;
+  };
   http: {
     get: (
       url: string,
@@ -116,16 +119,33 @@ export async function pecofenceInvoke<T>(
 }
 
 export async function pecofenceOpenExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  try {
+    await pecofenceInvoke('open_external_url', { url: trimmed });
+    return;
+  } catch {
+    // Fallback to PecoFence native pf.open if bridge is unreachable
+  }
   const pf = getPecoFenceApi();
   if (pf?.open) {
     try {
-      await pf.open(url);
+      await pf.open(trimmed);
       return;
     } catch {
-      // Fallback if host is not declared in manifest links
+      // Host not declared in manifest links
     }
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(trimmed, '_blank', 'noopener,noreferrer');
+}
+
+export async function pecofenceWriteClipboard(text: string): Promise<void> {
+  const pf = getPecoFenceApi();
+  if (pf?.clipboard?.write) {
+    await pf.clipboard.write(text);
+    return;
+  }
+  await navigator.clipboard.writeText(text);
 }
 
 export function subscribePecoFenceChanges(onChange: () => void): () => void {

@@ -717,9 +717,8 @@ async fn call_openai_chat(
     Ok(content.to_string())
 }
 
-#[tauri::command]
-pub async fn test_ai_connection(
-    db: State<'_, Arc<Database>>,
+pub(crate) async fn test_ai_connection_inner(
+    db: &Database,
     ai: crate::domain::AiSettings,
 ) -> Result<String, ApiError> {
     let proxy = db.get_settings().map_err(ApiError::from)?.proxy;
@@ -734,8 +733,15 @@ pub async fn test_ai_connection(
 }
 
 #[tauri::command]
-pub async fn generate_ai_report(
+pub async fn test_ai_connection(
     db: State<'_, Arc<Database>>,
+    ai: crate::domain::AiSettings,
+) -> Result<String, ApiError> {
+    test_ai_connection_inner(&db, ai).await
+}
+
+pub(crate) async fn generate_ai_report_inner(
+    db: &Database,
     period: String,
     markdown_context: String,
     locale: String,
@@ -763,6 +769,16 @@ pub async fn generate_ai_report(
     };
 
     call_openai_chat(&settings.proxy, &settings.ai, &system_prompt, &markdown_context, 60).await
+}
+
+#[tauri::command]
+pub async fn generate_ai_report(
+    db: State<'_, Arc<Database>>,
+    period: String,
+    markdown_context: String,
+    locale: String,
+) -> Result<String, ApiError> {
+    generate_ai_report_inner(&db, period, markdown_context, locale).await
 }
 
 #[tauri::command]
@@ -1068,7 +1084,7 @@ pub async fn trigger_source_sync(
     }
 }
 
-fn build_plugin_list_response(
+pub(crate) fn build_plugin_list_response(
     db: &Database,
     registry: &crate::plugins::registry::PluginRegistry,
 ) -> crate::plugins::PluginListResponse {
@@ -1492,9 +1508,7 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn check_for_updates(
-    db: State<'_, Arc<Database>>,
-) -> Result<UpdateCheckResult, ApiError> {
+pub(crate) async fn check_for_updates_inner(db: &Database) -> Result<UpdateCheckResult, ApiError> {
     let proxy_settings = db.get_settings().map(|s| s.proxy).unwrap_or_default();
     let http_client = crate::net::build_http_client(
         &proxy_settings,
@@ -1599,6 +1613,13 @@ pub async fn check_for_updates(
         release_notes: release.body.unwrap_or_default().trim().to_string(),
         published_at: release.published_at,
     })
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    db: State<'_, Arc<Database>>,
+) -> Result<UpdateCheckResult, ApiError> {
+    check_for_updates_inner(&db).await
 }
 
 #[cfg(test)]

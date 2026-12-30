@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Check, Copy, FileText, RotateCcw, Settings, Sparkles, X } from 'lucide-vue-next';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
-import { generateAiReport, getSettings } from '@/api/tauri';
+import { copyTextToClipboard, generateAiReport, getSettings } from '@/api/tauri';
 import { t } from '@/i18n';
 import {
   deriveQuadrant,
@@ -199,7 +199,7 @@ function handleRestoreRaw() {
 }
 
 async function handleCopy() {
-  await navigator.clipboard.writeText(content.value);
+  await copyTextToClipboard(content.value);
   copied.value = true;
   window.setTimeout(() => {
     copied.value = false;
