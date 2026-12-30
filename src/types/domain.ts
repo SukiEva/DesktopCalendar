@@ -225,6 +225,7 @@ export interface ReminderSettings {
 export interface GeneralSettings {
   autostart: boolean;
   global_shortcut: string;
+  start_minimized_to_tray?: boolean;
 }
 
 export interface LocalPushSettings {

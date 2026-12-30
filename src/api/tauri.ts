@@ -2,6 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { computeNextSchedule } from '@/utils/recurrence';
 import {
+  isPecoFenceRuntime,
+  pecofenceInvoke,
+  pecofenceOpenExternalUrl,
+  subscribePecoFenceChanges,
+} from '@/api/pecofence';
+import {
   formatLocalDate,
   type AiSettings,
   type AppSettings,
@@ -68,6 +74,8 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export { isPecoFenceRuntime };
+
 // Browser-only in-memory fallback for `pnpm dev` UI preview without Rust runtime
 let previewTodos: Todo[] = createSeedPreviewTodos();
 let previewSources: SourceView[] = [
@@ -117,6 +125,7 @@ let previewSettings: AppSettings = {
   general: {
     autostart: false,
     global_shortcut: 'CmdOrCtrl+Shift+D',
+    start_minimized_to_tray: false,
   },
   local_push: {
     enabled: false,
@@ -309,12 +318,18 @@ export async function listTodos(includeCompleted = true): Promise<Todo[]> {
   if (isTauriRuntime()) {
     return invoke<Todo[]>('list_todos', { includeCompleted });
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<Todo[]>('list_todos', { includeCompleted });
+  }
   return previewTodos.filter((t) => includeCompleted || t.completed_at === null);
 }
 
 export async function createTodo(input: CreateTodoInput): Promise<Todo> {
   if (isTauriRuntime()) {
     return invoke<Todo>('create_todo', { input });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<Todo>('create_todo', { input });
   }
   const now = Math.floor(Date.now() / 1000);
   const kind = input.kind ?? 'task';
@@ -348,6 +363,9 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
 export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
   if (isTauriRuntime()) {
     return invoke<Todo>('update_todo', { input });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<Todo>('update_todo', { input });
   }
   const now = Math.floor(Date.now() / 1000);
   const idx = previewTodos.findIndex((t) => t.id === input.id);
@@ -386,6 +404,9 @@ export async function toggleTodoComplete(id: string, completed: boolean): Promis
   if (isTauriRuntime()) {
     return invoke<Todo>('toggle_todo_complete', { id, completed });
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<Todo>('toggle_todo_complete', { id, completed });
+  }
   const now = Math.floor(Date.now() / 1000);
   const idx = previewTodos.findIndex((t) => t.id === id);
   if (idx === -1) throw new Error('Todo not found');
@@ -420,6 +441,10 @@ export async function deleteTodo(id: string): Promise<void> {
     await invoke<void>('delete_todo', { id });
     return;
   }
+  if (isPecoFenceRuntime()) {
+    await pecofenceInvoke<void>('delete_todo', { id });
+    return;
+  }
   const toDelete = new Set<string>([id]);
   let added = true;
   while (added) {
@@ -439,6 +464,10 @@ export async function reorderTodos(orderedIds: string[]): Promise<void> {
     await invoke<void>('reorder_todos', { orderedIds });
     return;
   }
+  if (isPecoFenceRuntime()) {
+    await pecofenceInvoke<void>('reorder_todos', { orderedIds });
+    return;
+  }
   const orderMap = new Map(orderedIds.map((id, idx) => [id, idx + 1]));
   previewTodos = previewTodos.map((t) =>
     orderMap.has(t.id) ? { ...t, sort_order: orderMap.get(t.id)! } : t,
@@ -451,6 +480,9 @@ export async function rescheduleTodos(
   if (items.length === 0) return 0;
   if (isTauriRuntime()) {
     return invoke<number>('reschedule_todos', { items });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<number>('reschedule_todos', { items });
   }
   const now = Math.floor(Date.now() / 1000);
   const byId = new Map(items.map((i) => [i.id, i.schedule]));
@@ -472,6 +504,9 @@ export async function rescheduleTodos(
 export async function getSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>('get_settings');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<AppSettings>('get_settings');
   }
   return structuredClone(previewSettings);
 }
@@ -519,12 +554,19 @@ export async function saveWindowLayout(patch: WindowLayoutPatch): Promise<void> 
     await invoke<void>('save_window_layout', { patch });
     return;
   }
+  if (isPecoFenceRuntime()) {
+    await pecofenceInvoke<void>('save_window_layout', { patch });
+    return;
+  }
   Object.assign(previewSettings.window, patch);
 }
 
 export async function updateSettings(settings: AppSettings): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>('update_settings', { settings });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<AppSettings>('update_settings', { settings });
   }
   previewSettings = structuredClone(settings);
   return structuredClone(previewSettings);
@@ -538,6 +580,9 @@ export interface RestoreBackupReport {
 export async function exportBackupJson(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>('export_backup_json');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<string>('export_backup_json');
   }
   return JSON.stringify(
     {
@@ -556,6 +601,9 @@ export async function restoreBackupJson(rawJson: string): Promise<RestoreBackupR
   if (isTauriRuntime()) {
     return invoke<RestoreBackupReport>('restore_backup_json', { rawJson });
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<RestoreBackupReport>('restore_backup_json', { rawJson });
+  }
   const parsed = JSON.parse(rawJson) as {
     settings?: AppSettings;
     sources?: SourceView[];
@@ -573,6 +621,9 @@ export async function restoreBackupJson(rawJson: string): Promise<RestoreBackupR
 export async function applySyncRulesToExisting(): Promise<ApplySyncRulesReport> {
   if (isTauriRuntime()) {
     return invoke<ApplySyncRulesReport>('apply_sync_rules_to_existing');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<ApplySyncRulesReport>('apply_sync_rules_to_existing');
   }
   return { matched: 0, updated: 0 };
 }
@@ -612,12 +663,18 @@ export async function listSources(): Promise<SourceView[]> {
   if (isTauriRuntime()) {
     return invoke<SourceView[]>('list_sources');
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SourceView[]>('list_sources');
+  }
   return structuredClone(previewSources);
 }
 
 export async function createSource(input: CreateSourceInput): Promise<SourceView> {
   if (isTauriRuntime()) {
     return invoke<SourceView>('create_source', { input });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SourceView>('create_source', { input });
   }
   const src: SourceView = {
     id: `src_${Date.now().toString(36)}`,
@@ -637,6 +694,9 @@ export async function updateSource(input: UpdateSourceInput): Promise<SourceView
   if (isTauriRuntime()) {
     return invoke<SourceView>('update_source', { input });
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SourceView>('update_source', { input });
+  }
   const idx = previewSources.findIndex((s) => s.id === input.id);
   if (idx === -1) throw new Error('Source not found');
   const next: SourceView = {
@@ -654,12 +714,19 @@ export async function deleteSource(id: string): Promise<void> {
     await invoke<void>('delete_source', { id });
     return;
   }
+  if (isPecoFenceRuntime()) {
+    await pecofenceInvoke<void>('delete_source', { id });
+    return;
+  }
   previewSources = previewSources.filter((s) => s.id !== id);
 }
 
 export async function triggerSourceSync(id: string): Promise<SyncReport> {
   if (isTauriRuntime()) {
     return invoke<SyncReport>('trigger_source_sync', { id });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SyncReport>('trigger_source_sync', { id });
   }
   const now = Math.floor(Date.now() / 1000);
   previewSources = previewSources.map((s) =>
@@ -676,6 +743,9 @@ export async function importLocalFile(input: {
 }): Promise<SyncReport> {
   if (isTauriRuntime()) {
     return invoke<SyncReport>('import_local_file', { input });
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SyncReport>('import_local_file', { input });
   }
   const now = Math.floor(Date.now() / 1000);
   const id = `src_local_${Date.now()}`;
@@ -704,6 +774,10 @@ export async function openExternalUrl(url: string): Promise<void> {
   if (!trimmed) return;
   if (isTauriRuntime()) {
     await invoke<void>('open_external_url', { url: trimmed });
+    return;
+  }
+  if (isPecoFenceRuntime()) {
+    await pecofenceOpenExternalUrl(trimmed);
     return;
   }
   window.open(trimmed, '_blank', 'noopener,noreferrer');
@@ -765,12 +839,18 @@ export async function getPlatformCapabilities(): Promise<PlatformCapabilities> {
   if (isTauriRuntime()) {
     return invoke<PlatformCapabilities>('get_platform_capabilities');
   }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<PlatformCapabilities>('get_platform_capabilities');
+  }
   return { os: 'web', outlook_local_available: false };
 }
 
 export async function listSystemFonts(): Promise<SystemFont[]> {
   if (isTauriRuntime()) {
     return invoke<SystemFont[]>('list_system_fonts');
+  }
+  if (isPecoFenceRuntime()) {
+    return pecofenceInvoke<SystemFont[]>('list_system_fonts');
   }
   return [
     { family: 'PingFang SC', label: '苹方-简' },
@@ -787,10 +867,13 @@ export async function listSystemFonts(): Promise<SystemFont[]> {
 }
 
 export async function onTodosChanged(cb: () => void): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) {
-    return () => {};
+  if (isTauriRuntime()) {
+    return listen('todos:changed', () => cb());
   }
-  return listen('todos:changed', () => cb());
+  if (isPecoFenceRuntime()) {
+    return subscribePecoFenceChanges(cb);
+  }
+  return () => {};
 }
 
 export async function onWindowModeChanged(cb: (mode: WindowMode) => void): Promise<UnlistenFn> {
@@ -999,6 +1082,13 @@ export async function openPluginsDir(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke('open_plugins_dir');
   }
+}
+
+export async function openPecoFencePluginDir(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('open_pecofence_plugin_dir');
+  }
+  return 'dist-pecofence';
 }
 
 export interface TestPluginSourceInput {

@@ -73,6 +73,8 @@ import {
   onPluginsChanged,
   onSettingsChanged,
   openExternalUrl,
+  openPecoFencePluginDir,
+  isPecoFenceRuntime,
   regeneratePushToken,
   restoreBackupJson,
   sendTestNotification,
@@ -944,6 +946,16 @@ async function toggleAutostart() {
   );
 }
 
+async function toggleStartMinimizedToTray() {
+  if (!settings.value) return;
+  settings.value.general.start_minimized_to_tray = !settings.value.general.start_minimized_to_tray;
+  await persistSettings(
+    settings.value.general.start_minimized_to_tray
+      ? t('toast.startMinimizedOn')
+      : t('toast.startMinimizedOff'),
+  );
+}
+
 async function handleToggleLocalPush() {
   if (!settings.value) return;
   settings.value.local_push.enabled = !settings.value.local_push.enabled;
@@ -960,6 +972,15 @@ async function handleRegenerateToken() {
     local_push: { ...settings.value.local_push, token },
   };
   showToast(t('toast.tokenReset'));
+}
+
+async function handleOpenPecoFencePluginDir() {
+  try {
+    await openPecoFencePluginDir();
+    showToast(t('toast.pecofenceDirOpened'));
+  } catch (err) {
+    showToast(String(err));
+  }
 }
 
 async function copyToken() {
@@ -1453,6 +1474,18 @@ async function handleCheckUpdates() {
                   :model-value="settings.general.autostart"
                   :aria-label="t('settings.autostart')"
                   @update:model-value="toggleAutostart"
+                />
+              </div>
+
+              <div class="flex items-center justify-between gap-4 px-3.5 py-3">
+                <div>
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.startMinimizedToTray') }}</div>
+                  <div class="text-[11px] text-[var(--ink-muted)]">{{ t('settings.startMinimizedToTraySub') }}</div>
+                </div>
+                <ToggleSwitch
+                  :model-value="Boolean(settings.general.start_minimized_to_tray)"
+                  :aria-label="t('settings.startMinimizedToTray')"
+                  @update:model-value="toggleStartMinimizedToTray"
                 />
               </div>
 
@@ -3217,6 +3250,29 @@ async function handleCheckUpdates() {
   -H "Authorization: Bearer {{ settings.local_push.token }}" \
   -H "Content-Type: application/json" \
   -d '{"items":[{"external_id":"demo-1","title":"{{ t('settings.samplePushTitle') }}","schedule":{"kind":"none"}}]}'</pre>
+            </section>
+
+            <!-- PecoFence Local Plugin Integration -->
+            <section
+              v-if="!isPecoFenceRuntime()"
+              class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-3 space-y-2"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="font-medium text-[var(--ink-strong)]">{{ t('settings.pecofenceTitle') }}</div>
+                  <div class="mt-0.5 text-[11px] text-[var(--ink-muted)]">{{ t('settings.pecofenceSub') }}</div>
+                </div>
+                <button
+                  type="button"
+                  class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--ink-strong)] transition hover:bg-[var(--recessed)]"
+                  @click="handleOpenPecoFencePluginDir"
+                >
+                  {{ t('settings.pecofenceOpenDir') }}
+                </button>
+              </div>
+              <div class="text-[11px] text-[var(--ink-muted)]">
+                {{ t('settings.pecofencePortHint') }}
+              </div>
             </section>
           </div>
 

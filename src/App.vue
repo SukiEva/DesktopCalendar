@@ -46,6 +46,7 @@ import {
   createTodo,
   deleteTodo,
   getSettings,
+  isPecoFenceRuntime,
   isTauriRuntime,
   listSources,
   listTodos,
@@ -74,6 +75,10 @@ import {
   DEFAULT_FONT_SIZE,
   applyTypography,
 } from '@/themes/fonts';
+import {
+  getPecoFenceApi,
+  pecofenceConnectionState,
+} from '@/api/pecofence';
 import { currentLocale, setAppLocale, t } from '@/i18n';
 import {
   formatLocalDate,
@@ -429,17 +434,62 @@ async function handleManualRefresh() {
   }
 }
 
+const inPecoFence = isPecoFenceRuntime();
+
+async function hydrateFromBackend() {
+  try {
+    const settings = await getSettings();
+    windowMode.value = settings.window.mode;
+    if (!inPecoFence) {
+      themeMode.value = settings.window.theme_mode ?? 'light';
+      setAppLocale(settings.window.locale ?? 'zh-CN');
+    }
+    lightTheme.value = settings.window.light_theme ?? 'claude-light';
+    darkTheme.value = settings.window.dark_theme ?? 'claude-dark';
+    fontFamily.value = settings.window.font_family ?? DEFAULT_FONT_FAMILY;
+    fontSize.value = settings.window.font_size ?? DEFAULT_FONT_SIZE;
+    applyCurrentTheme();
+    applyTypography(fontFamily.value, fontSize.value);
+
+    locked.value = settings.window.locked;
+    opacity.value = inPecoFence ? 0.68 : settings.window.opacity;
+    document.documentElement.style.setProperty('--bg-alpha', String(opacity.value));
+    splitRatio.value = settings.window.split_ratio;
+    leftCollapsed.value = settings.window.left_collapsed;
+    rightCollapsed.value = settings.window.right_collapsed;
+    leftTab.value = settings.window.left_tab;
+    calendarMode.value = settings.window.calendar_view;
+
+    await refreshTodos(true);
+  } catch {
+    // In PecoFence mode, pecofenceConnectionState handles missing_token / offline UI
+  }
+}
+
 onMounted(async () => {
-  const settings = await getSettings();
-  windowMode.value = settings.window.mode;
-  themeMode.value = settings.window.theme_mode ?? 'light';
-  lightTheme.value = settings.window.light_theme ?? 'claude-light';
-  darkTheme.value = settings.window.dark_theme ?? 'claude-dark';
-  fontFamily.value = settings.window.font_family ?? DEFAULT_FONT_FAMILY;
-  fontSize.value = settings.window.font_size ?? DEFAULT_FONT_SIZE;
-  setAppLocale(settings.window.locale ?? 'zh-CN');
-  applyCurrentTheme();
-  applyTypography(fontFamily.value, fontSize.value);
+  if (inPecoFence) {
+    const pf = getPecoFenceApi();
+    if (pf) {
+      themeMode.value = pf.theme === 'dark' ? 'dark' : 'light';
+      setAppLocale(pf.lang?.startsWith('zh') ? 'zh-CN' : 'en-US');
+      opacity.value = 0.68;
+      document.documentElement.style.setProperty('--bg-alpha', String(opacity.value));
+      applyCurrentTheme();
+      pf.on('theme', (next) => {
+        if (next === 'dark' || next === 'light') {
+          themeMode.value = next;
+          applyCurrentTheme();
+        }
+      });
+      pf.on('lang', (next) => {
+        if (typeof next === 'string') {
+          setAppLocale(next.startsWith('zh') ? 'zh-CN' : 'en-US');
+        }
+      });
+    }
+  }
+
+  await hydrateFromBackend();
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', handleSystemThemeChange);
@@ -449,16 +499,6 @@ onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown);
   window.addEventListener('mousedown', handleOutsideOpacityClick);
 
-  locked.value = settings.window.locked;
-  opacity.value = settings.window.opacity;
-  document.documentElement.style.setProperty('--bg-alpha', String(opacity.value));
-  splitRatio.value = settings.window.split_ratio;
-  leftCollapsed.value = settings.window.left_collapsed;
-  rightCollapsed.value = settings.window.right_collapsed;
-  leftTab.value = settings.window.left_tab;
-  calendarMode.value = settings.window.calendar_view;
-
-  await refreshTodos(true);
   unlistenTodos = await onTodosChanged(() => {
     void refreshTodos(false);
   });
@@ -779,7 +819,7 @@ function toggleRightCollapse() {
 
       <div class="flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
         <!-- Compact Opacity Popover Trigger -->
-        <div ref="opacityControlRef" class="relative">
+        <div v-if="!inPecoFence" ref="opacityControlRef" class="relative">
           <button
             type="button"
             class="flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] transition"
@@ -858,6 +898,7 @@ function toggleRightCollapse() {
         </button>
 
         <button
+          v-if="!inPecoFence"
           type="button"
           class="rounded-lg p-1.5 transition"
           :class="
@@ -873,6 +914,7 @@ function toggleRightCollapse() {
         </button>
 
         <button
+          v-if="!inPecoFence"
           type="button"
           class="rounded-lg p-1.5 transition"
           :class="
@@ -1176,5 +1218,36 @@ function toggleRightCollapse() {
         </button>
       </div>
     </TransitionGroup>
+
+    <!-- PecoFence Connection Overlay -->
+    <div
+      v-if="inPecoFence && pecofenceConnectionState !== 'ready'"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-center shadow-2xl">
+        <div class="font-editorial text-sm font-semibold text-[var(--ink-strong)]">
+          {{
+            pecofenceConnectionState === 'missing_token'
+              ? t('pecofence.needTokenTitle')
+              : t('pecofence.offlineTitle')
+          }}
+        </div>
+        <p class="mt-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
+          {{
+            pecofenceConnectionState === 'missing_token'
+              ? t('pecofence.needTokenDesc')
+              : t('pecofence.offlineDesc')
+          }}
+        </p>
+        <button
+          type="button"
+          class="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-[var(--accent-hover)]"
+          @click="hydrateFromBackend"
+        >
+          <RefreshCw class="h-3.5 w-3.5" />
+          <span>{{ t('pecofence.retry') }}</span>
+        </button>
+      </div>
+    </div>
   </div>
 </template>
