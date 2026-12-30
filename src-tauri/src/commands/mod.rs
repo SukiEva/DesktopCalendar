@@ -306,11 +306,14 @@ pub fn apply_and_persist_window_mode(
 }
 
 pub fn show_main_window(app: &AppHandle) -> Result<(), ApiError> {
-    let db = app.state::<Arc<Database>>();
-    apply_and_persist_window_mode(app, &db, WindowMode::Floating)?;
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
+        platform::set_webview_low_memory(&window, false);
+    }
+    let db = app.state::<Arc<Database>>();
+    apply_and_persist_window_mode(app, &db, WindowMode::Floating)?;
+    if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_focus();
     }
     Ok(())
@@ -318,6 +321,7 @@ pub fn show_main_window(app: &AppHandle) -> Result<(), ApiError> {
 
 pub fn hide_main_window(app: &AppHandle) -> Result<(), ApiError> {
     if let Some(window) = app.get_webview_window("main") {
+        platform::on_window_hidden(&window);
         let _ = window.hide();
         platform::set_webview_low_memory(&window, true);
     }
@@ -376,7 +380,12 @@ pub fn toggle_window_mode_internal(app: &AppHandle) -> Result<WindowMode, ApiErr
         WindowMode::Desktop => WindowMode::Floating,
         WindowMode::Floating => WindowMode::Desktop,
     };
-    apply_and_persist_window_mode(app, &db, next)
+    if next == WindowMode::Floating {
+        show_main_window(app)?;
+        Ok(WindowMode::Floating)
+    } else {
+        apply_and_persist_window_mode(app, &db, next)
+    }
 }
 
 pub fn register_toggle_shortcut(app: &AppHandle, shortcut_str: &str) {

@@ -118,8 +118,7 @@ pub fn run() {
                 let start_hidden = settings.general.start_minimized_to_tray
                     || std::env::args().any(|a| a == "--minimized" || a == "--headless");
                 if start_hidden {
-                    let _ = window.hide();
-                    platform::set_webview_low_memory(&window, true);
+                    let _ = commands::hide_main_window(app.handle());
                 } else if settings.window.mode == crate::domain::WindowMode::Desktop {
                     platform::set_webview_low_memory(&window, true);
                 }

@@ -20,14 +20,14 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW,
-    IsIconic, KillTimer, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GA_ROOT,
-    GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, MINMAXINFO, SC_MINIMIZE,
-    STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
-    SW_RESTORE, SW_SHOWNORMAL, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_GETMINMAXINFO, WM_STYLECHANGING, WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGING,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    BringWindowToTop, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetWindow,
+    GetWindowLongPtrW, IsIconic, KillTimer, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, GA_ROOT, GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, MINMAXINFO, SC_MINIMIZE, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WINDOWPOS,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_GETMINMAXINFO, WM_STYLECHANGING,
+    WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::domain::WindowMode;
@@ -202,8 +202,24 @@ unsafe extern "system" fn foreground_event_proc(
     }
 }
 
-/// Restores `hwnd` to the normal (non-topmost) Z-band and brings it to the front once.
+/// Restores `hwnd` to the normal (non-topmost) Z-band and reliably brings it above other windows.
 unsafe fn place_normal_window(hwnd: HWND) {
+    if IsIconic(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    } else {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
+    // Transient TOPMOST -> NOTOPMOST reliably raises a tray/background window above other apps
+    // on Windows without keeping it permanently always-on-top.
+    let _ = SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING,
+    );
     let _ = SetWindowPos(
         hwnd,
         HWND_NOTOPMOST,
@@ -222,6 +238,18 @@ unsafe fn place_normal_window(hwnd: HWND) {
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING,
     );
+    let _ = BringWindowToTop(hwnd);
+    let _ = SetForegroundWindow(hwnd);
+}
+
+pub fn on_window_hidden(window: &WebviewWindow) {
+    DESKTOP_MODE_ACTIVE.store(false, Ordering::SeqCst);
+    if let Ok(raw_hwnd) = window.hwnd() {
+        let hwnd = HWND(raw_hwnd.0);
+        unsafe {
+            let _ = KillTimer(hwnd, REASSERT_TIMER_ID);
+        }
+    }
 }
 
 unsafe extern "system" fn desktop_subclass_proc(

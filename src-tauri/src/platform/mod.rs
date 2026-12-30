@@ -43,6 +43,17 @@ pub fn set_webview_low_memory(window: &WebviewWindow, low_memory: bool) {
     }
 }
 
+pub fn on_window_hidden(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        windows::on_window_hidden(window);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+}
+
 pub fn ensure_notification_aumid(app_id: &str, display_name: &str) {
     #[cfg(target_os = "windows")]
     {
