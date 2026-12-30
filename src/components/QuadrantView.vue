@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   Maximize2,
   Minimize2,
   Plus,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-vue-next';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import SubtaskTree from '@/components/SubtaskTree.vue';
-import { openExternalUrl } from '@/api/tauri';
+import TodoLinksButton from '@/components/TodoLinksButton.vue';
 import { t } from '@/i18n';
 import { formatRecurrenceLabel } from '@/utils/recurrence';
 import {
@@ -33,6 +32,7 @@ import {
 import {
   deriveQuadrant,
   formatLocalDate,
+  getTodoLinks,
   formatTimeHm,
   quadrantFlags,
   type CreateTodoInput,
@@ -393,15 +393,7 @@ function onDropQuadrant(e: DragEvent, q: Quadrant) {
               </div>
 
               <div class="flex shrink-0 items-center gap-0.5">
-                <button
-                  v-if="todo.link"
-                  type="button"
-                  class="rounded-md p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
-                  :title="t('quadrant.openLink', { url: todo.link })"
-                  @click.stop="openExternalUrl(todo.link)"
-                >
-                  <ExternalLink class="h-3.5 w-3.5" />
-                </button>
+                <TodoLinksButton :links="getTodoLinks(todo)" />
 
                 <button
                   type="button"

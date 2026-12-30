@@ -132,12 +132,18 @@ export interface RecurrenceRule {
   until_date: string | null;
 }
 
+export interface TodoLink {
+  label: string;
+  url: string;
+}
+
 export interface Todo {
   id: string;
   parent_id: string | null;
   title: string;
   notes: string;
   link: string;
+  links?: TodoLink[];
   kind: TodoKind;
   important: boolean;
   urgent: boolean;
@@ -157,6 +163,7 @@ export interface CreateTodoInput {
   title: string;
   notes?: string;
   link?: string;
+  links?: TodoLink[];
   kind?: TodoKind;
   important?: boolean;
   urgent?: boolean;
@@ -171,6 +178,7 @@ export interface UpdateTodoInput {
   title?: string;
   notes?: string;
   link?: string;
+  links?: TodoLink[];
   kind?: TodoKind;
   important?: boolean;
   urgent?: boolean;
@@ -290,6 +298,25 @@ export interface AppSettings {
   proxy: ProxySettings;
   sync_rules: SyncRule[];
   ai: AiSettings;
+}
+
+export function getTodoLinks(todo: Pick<Todo, 'link' | 'links'>): TodoLink[] {
+  if (Array.isArray(todo.links) && todo.links.length > 0) {
+    return todo.links.filter((l) => l && typeof l.url === 'string' && l.url.trim().length > 0);
+  }
+  const single = todo.link?.trim() ?? '';
+  return single ? [{ label: '', url: single }] : [];
+}
+
+export function formatLinkLabel(link: TodoLink): string {
+  const label = link.label?.trim();
+  if (label) return label;
+  try {
+    const parsed = new URL(link.url);
+    return parsed.hostname.replace(/^www\./, '');
+  } catch {
+    return link.url;
+  }
 }
 
 export function deriveQuadrant(todo: Pick<Todo, 'important' | 'urgent'>): Quadrant {

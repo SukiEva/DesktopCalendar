@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, ChevronDown, ChevronRight, ExternalLink, Plus, Repeat, Trash2, Video } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronRight, Plus, Repeat, Trash2, Video } from 'lucide-vue-next';
 import SubtaskTree from '@/components/SubtaskTree.vue';
-import { openExternalUrl } from '@/api/tauri';
+import TodoLinksButton from '@/components/TodoLinksButton.vue';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
 import { formatRecurrenceLabel } from '@/utils/recurrence';
@@ -16,6 +16,7 @@ import {
   deriveQuadrant,
   formatLocalDate,
   formatTimeHm,
+  getTodoLinks,
   quadrantRank,
   type CreateTodoInput,
   type Quadrant,
@@ -354,15 +355,7 @@ function scheduleBadge(todo: Todo): string | null {
               <span v-if="scheduleBadge(todo)" class="tabular-nums shrink-0 text-[10px] text-[var(--ink-muted)]">
                 {{ scheduleBadge(todo) }}
               </span>
-              <button
-                v-if="todo.link"
-                type="button"
-                class="shrink-0 rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
-                :title="t('quadrant.openLink', { url: todo.link })"
-                @click.stop="openExternalUrl(todo.link)"
-              >
-                <ExternalLink class="h-3.5 w-3.5" />
-              </button>
+              <TodoLinksButton :links="getTodoLinks(todo)" />
               <button
                 type="button"
                 class="hidden shrink-0 rounded p-0.5 text-[var(--ink-muted)] transition hover:bg-[var(--recessed)] hover:text-[var(--ink-strong)] group-hover:flex"

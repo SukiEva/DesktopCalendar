@@ -4,18 +4,17 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   Plus,
   Repeat,
   Trash2,
   Video,
 } from 'lucide-vue-next';
-import { openExternalUrl } from '@/api/tauri';
+import TodoLinksButton from '@/components/TodoLinksButton.vue';
 import { t } from '@/i18n';
 import { beginTodoDrag, clearTodoDrag } from '@/utils/dragState';
 import { formatRecurrenceLabel } from '@/utils/recurrence';
 import { getSubtreeStats, type SubtreeStats } from '@/utils/todoTree';
-import { formatTimeHm, type Todo } from '@/types/domain';
+import { formatTimeHm, getTodoLinks, type Todo } from '@/types/domain';
 
 defineOptions({ name: 'SubtaskTree' });
 
@@ -145,15 +144,7 @@ function onDragEnd(e: DragEvent) {
         </span>
 
         <div class="flex shrink-0 items-center gap-0.5">
-          <button
-            v-if="item.link"
-            type="button"
-            class="rounded p-0.5 text-[var(--accent)] opacity-80 transition hover:bg-[var(--accent-soft)] hover:opacity-100"
-            :title="t('quadrant.openLink', { url: item.link })"
-            @click.stop="openExternalUrl(item.link)"
-          >
-            <ExternalLink class="h-3 w-3" />
-          </button>
+          <TodoLinksButton :links="getTodoLinks(item)" size="xs" />
 
           <button
             type="button"

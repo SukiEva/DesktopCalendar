@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, CornerDownRight, ExternalLink, Plus, Repeat, Video } from 'lucide-vue-next';
-import { openExternalUrl } from '@/api/tauri';
+import { ChevronLeft, ChevronRight, CornerDownRight, Plus, Repeat, Video } from 'lucide-vue-next';
+import TodoLinksButton from '@/components/TodoLinksButton.vue';
 import { currentLocale, t } from '@/i18n';
 import {
   beginTodoDrag,
@@ -15,6 +15,7 @@ import {
   deriveQuadrant,
   formatLocalDate,
   formatTimeHm,
+  getTodoLinks,
   type CalendarMode,
   type CreateTodoInput,
   type Schedule,
@@ -1032,15 +1033,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
                 <Video v-if="todo.kind === 'meeting'" class="h-2.5 w-2.5 shrink-0" />
                 <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
-                <button
-                  v-if="todo.link"
-                  type="button"
-                  class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                  :title="t('quadrant.openLink', { url: todo.link })"
-                  @click.stop="openExternalUrl(todo.link)"
-                >
-                  <ExternalLink class="h-2.5 w-2.5" />
-                </button>
+                <TodoLinksButton :links="getTodoLinks(todo)" size="xs" />
               </div>
             </div>
           </div>
@@ -1076,15 +1069,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <CornerDownRight v-if="bar.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
               <Repeat v-if="bar.todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
               <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
-              <button
-                v-if="bar.todo.link"
-                type="button"
-                class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                :title="t('quadrant.openLink', { url: bar.todo.link })"
-                @click.stop="openExternalUrl(bar.todo.link)"
-              >
-                <ExternalLink class="h-2.5 w-2.5" />
-              </button>
+              <TodoLinksButton :links="getTodoLinks(bar.todo)" size="xs" />
             </div>
           </div>
         </div>
@@ -1184,15 +1169,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
               <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
               <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
               <span class="min-w-0 flex-1 truncate">{{ todo.title }}</span>
-              <button
-                v-if="todo.link"
-                type="button"
-                class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-                :title="t('quadrant.openLink', { url: todo.link })"
-                @click.stop="openExternalUrl(todo.link)"
-              >
-                <ExternalLink class="h-2.5 w-2.5" />
-              </button>
+              <TodoLinksButton :links="getTodoLinks(todo)" size="xs" />
             </div>
           </div>
         </div>
@@ -1228,15 +1205,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             <CornerDownRight v-if="bar.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
             <Repeat v-if="bar.todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
             <span class="min-w-0 flex-1 truncate">{{ bar.todo.title }}</span>
-            <button
-              v-if="bar.todo.link"
-              type="button"
-              class="shrink-0 rounded p-0 opacity-75 transition hover:opacity-100"
-              :title="t('quadrant.openLink', { url: bar.todo.link })"
-              @click.stop="openExternalUrl(bar.todo.link)"
-            >
-              <ExternalLink class="h-2.5 w-2.5" />
-            </button>
+            <TodoLinksButton :links="getTodoLinks(bar.todo)" size="xs" />
           </div>
         </div>
       </div>
@@ -1335,15 +1304,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                     {{ mode === 'three_day' ? timedRangeLabel(item.todo) : formatTimeHm(item.todo.schedule.start_at) }}
                   </span>
                 </span>
-                <button
-                  v-if="item.todo.link"
-                  type="button"
-                  class="shrink-0 rounded p-0 opacity-80 hover:opacity-100"
-                  :title="t('quadrant.openLink', { url: item.todo.link })"
-                  @click.stop="openExternalUrl(item.todo.link)"
-                >
-                  <ExternalLink class="h-2.5 w-2.5" />
-                </button>
+                <TodoLinksButton :links="getTodoLinks(item.todo)" size="xs" />
               </div>
               <div class="flex items-center gap-0.5 truncate font-semibold">
                 <CornerDownRight v-if="item.todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
@@ -1397,15 +1358,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
             <CornerDownRight v-if="todo.parent_id" class="h-2.5 w-2.5 shrink-0 opacity-70" />
             <Repeat v-if="todo.recurrence" class="h-2.5 w-2.5 shrink-0 opacity-75" />
             <span class="truncate">{{ todo.title }}</span>
-            <button
-              v-if="todo.link"
-              type="button"
-              class="shrink-0 rounded p-0.5 opacity-80 hover:opacity-100"
-              :title="t('quadrant.openLink', { url: todo.link })"
-              @click.stop="openExternalUrl(todo.link)"
-            >
-              <ExternalLink class="h-3 w-3" />
-            </button>
+            <TodoLinksButton :links="getTodoLinks(todo)" size="xs" />
           </div>
           <span
             v-if="activeDayAllDayTodos.length === 0"
@@ -1518,15 +1471,7 @@ function onDropTimelineHour(e: DragEvent, dateStr: string, hour: number) {
                 </div>
                 <div class="flex shrink-0 items-center gap-1.5">
                   <span class="tabular-nums text-[10px] opacity-85">{{ timedRangeLabel(item.todo) }}</span>
-                  <button
-                    v-if="item.todo.link"
-                    type="button"
-                    class="rounded p-0.5 opacity-80 transition hover:bg-black/10 hover:opacity-100"
-                    :title="t('quadrant.openLink', { url: item.todo.link })"
-                    @click.stop="openExternalUrl(item.todo.link)"
-                  >
-                    <ExternalLink class="h-3 w-3" />
-                  </button>
+                  <TodoLinksButton :links="getTodoLinks(item.todo)" />
                 </div>
               </div>
               <p

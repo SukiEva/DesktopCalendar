@@ -174,7 +174,12 @@ const newPluginFutureDays = ref(30);
 const newPluginAllowInsecureTls = ref(false);
 const newWindowPastDays = ref(7);
 const newWindowFutureDays = ref(90);
-const newOutlookBodyLinkRegex = ref('');
+interface OutlookBodyLinkRule {
+  label: string;
+  pattern: string;
+}
+
+const newOutlookBodyLinkRules = ref<OutlookBodyLinkRule[]>([]);
 
 const configuringSourceId = ref<string | null>(null);
 const editPluginConfig = ref<Record<string, unknown>>({});
@@ -182,7 +187,7 @@ const editPluginPastDays = ref(7);
 const editPluginFutureDays = ref(30);
 const editPluginAllowInsecureTls = ref(false);
 const savingPluginConfig = ref(false);
-const editOutlookBodyLinkRegex = ref('');
+const editOutlookBodyLinkRules = ref<OutlookBodyLinkRule[]>([]);
 const editOutlookPastDays = ref(7);
 const editOutlookFutureDays = ref(90);
 const editOutlookPollMinutes = ref(10);
@@ -325,7 +330,16 @@ function toggleConfigureOutlookSource(src: SourceView) {
   }
   logsSourceId.value = null;
   configuringSourceId.value = src.id;
-  editOutlookBodyLinkRegex.value = String(src.config_json?.body_link_regex ?? '');
+  const rawRules = src.config_json?.body_link_rules;
+  if (Array.isArray(rawRules) && rawRules.length > 0) {
+    editOutlookBodyLinkRules.value = rawRules.map((r: Record<string, unknown>) => ({
+      label: String(r?.label ?? ''),
+      pattern: String(r?.pattern ?? ''),
+    }));
+  } else {
+    const legacy = String(src.config_json?.body_link_regex ?? '').trim();
+    editOutlookBodyLinkRules.value = legacy ? [{ label: '', pattern: legacy }] : [];
+  }
   editOutlookPastDays.value = Number(src.config_json?.window_past_days ?? 7);
   editOutlookFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
   editOutlookPollMinutes.value = Number(src.config_json?.poll_interval_minutes ?? 10);
@@ -341,7 +355,10 @@ async function saveOutlookSourceConfig(src: SourceView) {
         poll_interval_minutes: clampPollMinutes(editOutlookPollMinutes.value, 10),
         window_past_days: clampWindowDays(editOutlookPastDays.value, 0, 7),
         window_future_days: clampWindowDays(editOutlookFutureDays.value, 1, 90),
-        body_link_regex: editOutlookBodyLinkRegex.value.trim(),
+        body_link_regex: '',
+        body_link_rules: editOutlookBodyLinkRules.value
+          .map((r) => ({ label: r.label.trim(), pattern: r.pattern.trim() }))
+          .filter((r) => r.pattern.length > 0),
       },
     });
     configuringSourceId.value = null;
@@ -1041,7 +1058,10 @@ async function handleAddSource() {
             window_past_days: clampWindowDays(newWindowPastDays.value, 0, 7),
             window_future_days: clampWindowDays(newWindowFutureDays.value, 1, 90),
             exclude_declined: true,
-            body_link_regex: newOutlookBodyLinkRegex.value.trim(),
+            body_link_regex: '',
+            body_link_rules: newOutlookBodyLinkRules.value
+              .map((r) => ({ label: r.label.trim(), pattern: r.pattern.trim() }))
+              .filter((r) => r.pattern.length > 0),
             default_important: false,
             default_urgent: false,
             show_in_todos: true,
@@ -1090,7 +1110,7 @@ async function handleAddSource() {
   newUrl.value = '';
   newWindowPastDays.value = 7;
   newWindowFutureDays.value = 90;
-  newOutlookBodyLinkRegex.value = '';
+  newOutlookBodyLinkRules.value = [];
   newAutoSync.value = true;
   newSourceSelectValue.value = 'ics';
   newType.value = 'ics';
@@ -2615,17 +2635,47 @@ async function handleCheckUpdates() {
                       />
                     </label>
                   </div>
-                  <div class="space-y-1">
-                    <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
-                      <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
-                      <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                        <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
+                        <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                      </div>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
+                        @click="newOutlookBodyLinkRules.push({ label: '', pattern: '' })"
+                      >
+                        <Plus class="h-3 w-3" />
+                        <span>{{ t('settings.outlookAddRule') }}</span>
+                      </button>
                     </div>
-                    <input
-                      v-model="newOutlookBodyLinkRegex"
-                      type="text"
-                      :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
-                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
-                    />
+                    <div
+                      v-for="(rule, rIdx) in newOutlookBodyLinkRules"
+                      :key="rIdx"
+                      class="flex items-center gap-1.5"
+                    >
+                      <input
+                        v-model="rule.label"
+                        type="text"
+                        :placeholder="t('settings.outlookRuleLabelPlaceholder')"
+                        class="w-28 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                      <input
+                        v-model="rule.pattern"
+                        type="text"
+                        :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
+                        class="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--ink-muted)] transition hover:border-[#C5503B]/40 hover:text-[#C5503B]"
+                        :title="t('editor.delete')"
+                        @click="newOutlookBodyLinkRules.splice(rIdx, 1)"
+                      >
+                        <Trash2 class="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div class="flex items-center justify-between gap-2">
@@ -2871,17 +2921,47 @@ async function handleCheckUpdates() {
                       />
                     </label>
                   </div>
-                  <div class="space-y-1">
-                    <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
-                      <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
-                      <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                        <span>{{ t('settings.outlookBodyLinkRegex') }}</span>
+                        <InfoTooltip :text="t('settings.outlookBodyLinkRegexTip')" />
+                      </div>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
+                        @click="editOutlookBodyLinkRules.push({ label: '', pattern: '' })"
+                      >
+                        <Plus class="h-3 w-3" />
+                        <span>{{ t('settings.outlookAddRule') }}</span>
+                      </button>
                     </div>
-                    <input
-                      v-model="editOutlookBodyLinkRegex"
-                      type="text"
-                      :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
-                      class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
-                    />
+                    <div
+                      v-for="(rule, rIdx) in editOutlookBodyLinkRules"
+                      :key="rIdx"
+                      class="flex items-center gap-1.5"
+                    >
+                      <input
+                        v-model="rule.label"
+                        type="text"
+                        :placeholder="t('settings.outlookRuleLabelPlaceholder')"
+                        class="w-28 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                      <input
+                        v-model="rule.pattern"
+                        type="text"
+                        :placeholder="t('settings.outlookBodyLinkRegexPlaceholder')"
+                        class="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--ink-muted)] transition hover:border-[#C5503B]/40 hover:text-[#C5503B]"
+                        :title="t('editor.delete')"
+                        @click="editOutlookBodyLinkRules.splice(rIdx, 1)"
+                      >
+                        <Trash2 class="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                   <div class="flex justify-end gap-2">
                     <button

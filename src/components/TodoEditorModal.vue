@@ -7,6 +7,7 @@ import { t } from '@/i18n';
 import { buildChildrenMap, buildParentOptions } from '@/utils/todoTree';
 import {
   formatLocalDate,
+  getTodoLinks,
   type CreateTodoInput,
   type RecurrenceFreq,
   type RecurrenceRule,
@@ -14,6 +15,7 @@ import {
   type Schedule,
   type Todo,
   type TodoKind,
+  type TodoLink,
   type UpdateTodoInput,
 } from '@/types/domain';
 
@@ -41,7 +43,7 @@ const titleInputRef = ref<HTMLInputElement | null>(null);
 const parentId = ref<string | null>(null);
 const title = ref('');
 const notes = ref('');
-const link = ref('');
+const links = ref<TodoLink[]>([{ label: '', url: '' }]);
 const kind = ref<TodoKind>('task');
 const important = ref(false);
 const urgent = ref(false);
@@ -130,7 +132,11 @@ watch(
       parentId.value = t.parent_id ?? null;
       title.value = t.title;
       notes.value = t.notes;
-      link.value = t.link ?? '';
+      const existingLinks = getTodoLinks(t);
+      links.value =
+        existingLinks.length > 0
+          ? existingLinks.map((l) => ({ label: l.label ?? '', url: l.url ?? '' }))
+          : [{ label: '', url: '' }];
       kind.value = t.kind;
       important.value = t.important;
       urgent.value = t.urgent;
@@ -142,7 +148,13 @@ watch(
       parentId.value = d.parent_id ?? null;
       title.value = d.title ?? '';
       notes.value = d.notes ?? '';
-      link.value = d.link ?? '';
+      const draftLinks =
+        d.links && d.links.length > 0
+          ? d.links.map((l) => ({ label: l.label ?? '', url: l.url ?? '' }))
+          : d.link?.trim()
+            ? [{ label: '', url: d.link.trim() }]
+            : [{ label: '', url: '' }];
+      links.value = draftLinks;
       kind.value = d.kind ?? 'task';
       important.value = d.important ?? false;
       urgent.value = d.urgent ?? false;
@@ -278,11 +290,20 @@ function handleSubmit() {
     return;
   }
 
-  const trimmedLink = link.value.trim();
-  if (trimmedLink && !/^https?:\/\//i.test(trimmedLink)) {
-    errorMsg.value = t('editor.errLink');
-    return;
+  const cleanedLinks: TodoLink[] = [];
+  for (const item of links.value) {
+    const trimmedUrl = item.url.trim();
+    if (!trimmedUrl) continue;
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      errorMsg.value = t('editor.errLink');
+      return;
+    }
+    cleanedLinks.push({
+      label: item.label.trim(),
+      url: trimmedUrl,
+    });
   }
+  const primaryLink = cleanedLinks[0]?.url ?? '';
 
   const remindVal = schedule.kind === 'timed' ? remindBefore.value : null;
   const recurrenceVal: RecurrenceRule | null =
@@ -300,7 +321,8 @@ function handleSubmit() {
       parent_id: parentId.value,
       title: trimmedTitle,
       notes: notes.value,
-      link: trimmedLink,
+      link: primaryLink,
+      links: cleanedLinks,
       kind: kind.value,
       important: important.value,
       urgent: urgent.value,
@@ -314,7 +336,8 @@ function handleSubmit() {
       parent_id: parentId.value,
       title: trimmedTitle,
       notes: notes.value,
-      link: trimmedLink,
+      link: primaryLink,
+      links: cleanedLinks,
       kind: kind.value,
       important: important.value,
       urgent: urgent.value,
@@ -323,6 +346,18 @@ function handleSubmit() {
       remind_before_minutes: remindVal,
     });
   }
+}
+
+function addLinkRow() {
+  links.value.push({ label: '', url: '' });
+}
+
+function removeLinkRow(index: number) {
+  if (links.value.length <= 1) {
+    links.value = [{ label: '', url: '' }];
+    return;
+  }
+  links.value.splice(index, 1);
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -605,28 +640,57 @@ function handleKeydown(e: KeyboardEvent) {
           </div>
         </div>
 
-        <div>
-          <label class="mb-1 flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
-            <span>{{ t('editor.link') }}</span>
-          </label>
-          <div class="flex gap-1.5">
-            <div class="relative flex-1">
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <label class="flex items-center gap-1 font-medium text-[var(--ink-secondary)]">
+              <span>{{ t('editor.link') }}</span>
+            </label>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
+              @click="addLinkRow"
+            >
+              <Plus class="h-3 w-3" />
+              <span>{{ t('editor.addLink') }}</span>
+            </button>
+          </div>
+          <div
+            v-for="(item, idx) in links"
+            :key="idx"
+            class="flex items-center gap-1.5"
+          >
+            <input
+              v-model="item.label"
+              type="text"
+              :placeholder="t('editor.linkLabelPlaceholder')"
+              class="w-28 shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
+            />
+            <div class="relative min-w-0 flex-1">
               <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
               <input
-                v-model="link"
+                v-model="item.url"
                 type="url"
                 :placeholder="t('editor.linkPlaceholder')"
-                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-3 pl-8 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
+                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-2.5 pl-8 text-[var(--ink)] placeholder-[var(--ink-faint)] outline-none focus:border-[var(--accent)]"
               />
             </div>
             <button
-              v-if="link.trim()"
+              v-if="item.url.trim()"
               type="button"
-              class="flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-medium text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
-              @click="openExternalUrl(link)"
+              class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--accent-ink)] transition hover:bg-[var(--accent-soft)]"
+              :title="t('editor.open')"
+              @click="openExternalUrl(item.url)"
             >
               <ExternalLink class="h-3.5 w-3.5" />
-              <span>{{ t('editor.open') }}</span>
+            </button>
+            <button
+              v-if="links.length > 1 || item.label.trim() || item.url.trim()"
+              type="button"
+              class="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--ink-muted)] transition hover:border-[#C5503B]/40 hover:text-[#C5503B]"
+              :title="t('editor.delete')"
+              @click="removeLinkRow(idx)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
