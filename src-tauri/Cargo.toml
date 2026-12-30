@@ -1,6 +1,6 @@
 [package]
 name = "desktop-calendar"
-version = "0.1.8"
+version = "0.1.9"
 description = "Pure desktop calendar & four-quadrant todo app"
 authors = ["DesktopCalendar"]
 edition = "2021"
