@@ -135,6 +135,7 @@ export interface RecurrenceRule {
 export interface TodoLink {
   label: string;
   url: string;
+  is_primary?: boolean;
 }
 
 export interface Todo {
@@ -302,10 +303,20 @@ export interface AppSettings {
 
 export function getTodoLinks(todo: Pick<Todo, 'link' | 'links'>): TodoLink[] {
   if (Array.isArray(todo.links) && todo.links.length > 0) {
-    return todo.links.filter((l) => l && typeof l.url === 'string' && l.url.trim().length > 0);
+    const valid = todo.links.filter((l) => l && typeof l.url === 'string' && l.url.trim().length > 0);
+    if (valid.length === 0) return [];
+    const primaryIdx = valid.findIndex((l) => l.is_primary);
+    const resolvedIdx =
+      primaryIdx >= 0
+        ? primaryIdx
+        : Math.max(
+            0,
+            valid.findIndex((l) => l.url.trim() === (todo.link?.trim() ?? '')),
+          );
+    return valid.map((l, idx) => ({ ...l, is_primary: idx === resolvedIdx }));
   }
   const single = todo.link?.trim() ?? '';
-  return single ? [{ label: '', url: single }] : [];
+  return single ? [{ label: '', url: single, is_primary: true }] : [];
 }
 
 export function formatLinkLabel(link: TodoLink): string {

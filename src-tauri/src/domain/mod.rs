@@ -103,6 +103,8 @@ pub struct TodoLink {
     #[serde(default)]
     pub label: String,
     pub url: String,
+    #[serde(default)]
+    pub is_primary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -636,10 +638,14 @@ pub fn normalize_and_validate_links(
                     if existing.label.is_empty() && !label.is_empty() {
                         existing.label = label;
                     }
+                    if item.is_primary {
+                        existing.is_primary = true;
+                    }
                 } else {
                     cleaned.push(TodoLink {
                         label,
                         url: url.to_string(),
+                        is_primary: item.is_primary,
                     });
                 }
             }
@@ -651,21 +657,38 @@ pub fn normalize_and_validate_links(
                 cleaned.push(TodoLink {
                     label: String::new(),
                     url: trimmed.to_string(),
+                    is_primary: true,
                 });
             }
         }
     }
-    let primary = cleaned.first().map(|l| l.url.clone()).unwrap_or_default();
+
+    // Ensure at most one link is marked is_primary; default to the first link if none marked
+    let primary_idx = cleaned.iter().position(|l| l.is_primary).unwrap_or(0);
+    for (idx, item) in cleaned.iter_mut().enumerate() {
+        item.is_primary = idx == primary_idx;
+    }
+
+    let primary = cleaned
+        .get(primary_idx)
+        .map(|l| l.url.clone())
+        .unwrap_or_default();
     Ok((primary, cleaned))
 }
 
 /// Merges newly synced external links with existing local links without overwriting
-/// user-added local links or user-customized labels.
+/// user-added local links, user-customized labels, or user-selected primary link.
 pub fn merge_external_and_local_links(
     existing_links: &[TodoLink],
     old_primary_link: &str,
     incoming_links: &[TodoLink],
 ) -> (String, Vec<TodoLink>) {
+    let user_primary_url = existing_links
+        .iter()
+        .find(|l| l.is_primary)
+        .map(|l| l.url.trim().to_string())
+        .filter(|u| !u.is_empty());
+
     let mut merged: Vec<TodoLink> = Vec::new();
     for item in incoming_links {
         let url = item.url.trim();
@@ -685,6 +708,7 @@ pub fn merge_external_and_local_links(
         merged.push(TodoLink {
             label,
             url: url.to_string(),
+            is_primary: item.is_primary,
         });
     }
 
@@ -695,16 +719,33 @@ pub fn merge_external_and_local_links(
             continue;
         }
         // If external sync updated/replaced the old primary link, do not duplicate the stale primary link
-        if !old_primary.is_empty() && url == old_primary && !incoming_links.is_empty() {
+        // unless the user explicitly marked a different local link as primary.
+        if !old_primary.is_empty() && url == old_primary && !incoming_links.is_empty() && !prev.is_primary {
             continue;
         }
         merged.push(TodoLink {
             label: prev.label.trim().to_string(),
             url: url.to_string(),
+            is_primary: prev.is_primary,
         });
     }
 
-    let primary = merged.first().map(|l| l.url.clone()).unwrap_or_default();
+    // Preserve user's explicit primary choice if that URL still exists in merged;
+    // otherwise respect incoming primary, or fallback to first.
+    let chosen_idx = user_primary_url
+        .as_deref()
+        .and_then(|u| merged.iter().position(|l| l.url == u))
+        .or_else(|| merged.iter().position(|l| l.is_primary))
+        .unwrap_or(0);
+
+    for (idx, item) in merged.iter_mut().enumerate() {
+        item.is_primary = idx == chosen_idx;
+    }
+
+    let primary = merged
+        .get(chosen_idx)
+        .map(|l| l.url.clone())
+        .unwrap_or_default();
     (primary, merged)
 }
 

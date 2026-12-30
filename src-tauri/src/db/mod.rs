@@ -1239,7 +1239,14 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
         links.push(TodoLink {
             label: String::new(),
             url: link.trim().to_string(),
+            is_primary: true,
         });
+    } else if !links.is_empty() && !links.iter().any(|l| l.is_primary) {
+        let primary_idx = links
+            .iter()
+            .position(|l| l.url.trim() == link.trim())
+            .unwrap_or(0);
+        links[primary_idx].is_primary = true;
     }
 
     Ok(Todo {
@@ -1459,6 +1466,7 @@ impl Database {
                         serde_json::to_string(&vec![TodoLink {
                             label: String::new(),
                             url: t.link.trim().to_string(),
+                            is_primary: true,
                         }])
                         .unwrap_or_else(|_| "[]".to_string())
                     }

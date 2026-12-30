@@ -16,6 +16,8 @@ pub struct BodyLinkRule {
     #[serde(default)]
     pub label: String,
     pub pattern: String,
+    #[serde(default)]
+    pub is_primary: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,7 +53,7 @@ pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, St
 pub fn compile_body_link_rules(
     rules: &[BodyLinkRule],
     legacy_regex: &str,
-) -> Result<Vec<(String, regex::Regex)>, String> {
+) -> Result<Vec<(String, regex::Regex, bool)>, String> {
     let mut compiled = Vec::new();
     for rule in rules {
         let pat = rule.pattern.trim();
@@ -60,11 +62,11 @@ pub fn compile_body_link_rules(
         }
         let re = regex::Regex::new(pat)
             .map_err(|e| format!("Invalid body_link_rules pattern '{}': {e}", pat))?;
-        compiled.push((rule.label.trim().to_string(), re));
+        compiled.push((rule.label.trim().to_string(), re, rule.is_primary));
     }
     if compiled.is_empty() {
         if let Some(re) = compile_body_link_regex(legacy_regex)? {
-            compiled.push((String::new(), re));
+            compiled.push((String::new(), re, false));
         }
     }
     Ok(compiled)
@@ -212,13 +214,13 @@ pub(crate) fn extract_meeting_link(location: &str) -> String {
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn extract_links_from_body(
     body: &str,
-    rules: &[(String, regex::Regex)],
+    rules: &[(String, regex::Regex, bool)],
 ) -> Vec<TodoLink> {
     if body.is_empty() || rules.is_empty() {
         return Vec::new();
     }
     let mut results: Vec<TodoLink> = Vec::new();
-    for (label, re) in rules {
+    for (label, re, is_primary_rule) in rules {
         for caps in re.captures_iter(body) {
             let Some(m) = caps.get(1).or_else(|| caps.get(0)) else {
                 continue;
@@ -254,10 +256,14 @@ pub(crate) fn extract_links_from_body(
                     if existing.label.is_empty() && !label.is_empty() {
                         existing.label = label.clone();
                     }
+                    if *is_primary_rule {
+                        existing.is_primary = true;
+                    }
                 } else {
                     results.push(TodoLink {
                         label: label.clone(),
                         url: candidate.to_string(),
+                        is_primary: *is_primary_rule,
                     });
                 }
             }
@@ -269,7 +275,7 @@ pub(crate) fn extract_links_from_body(
 #[cfg(any(target_os = "windows", test))]
 #[allow(dead_code)]
 pub(crate) fn extract_link_from_body(body: &str, re: &regex::Regex) -> Option<String> {
-    extract_links_from_body(body, &[(String::new(), re.clone())])
+    extract_links_from_body(body, &[(String::new(), re.clone(), false)])
         .into_iter()
         .next()
         .map(|l| l.url)
@@ -282,8 +288,8 @@ pub(crate) fn map_appointment_to_external_todo(
     exclude_declined: bool,
     body_link_regex: Option<&regex::Regex>,
 ) -> Option<ExternalTodo> {
-    let rules: Vec<(String, regex::Regex)> = body_link_regex
-        .map(|re| vec![(String::new(), re.clone())])
+    let rules: Vec<(String, regex::Regex, bool)> = body_link_regex
+        .map(|re| vec![(String::new(), re.clone(), false)])
         .unwrap_or_default();
     map_appointment_to_external_todo_with_rules(raw, exclude_declined, &rules)
 }
@@ -292,7 +298,7 @@ pub(crate) fn map_appointment_to_external_todo(
 pub(crate) fn map_appointment_to_external_todo_with_rules(
     raw: &RawOutlookAppointment,
     exclude_declined: bool,
-    body_link_rules: &[(String, regex::Regex)],
+    body_link_rules: &[(String, regex::Regex, bool)],
 ) -> Option<ExternalTodo> {
     let title = raw.subject.trim();
     if title.is_empty() {
@@ -317,9 +323,17 @@ pub(crate) fn map_appointment_to_external_todo_with_rules(
         links.push(TodoLink {
             label: String::new(),
             url: loc_link,
+            is_primary: false,
         });
     }
-    let link = links.first().map(|l| l.url.clone()).unwrap_or_default();
+    let primary_idx = links.iter().position(|l| l.is_primary).unwrap_or(0);
+    for (idx, item) in links.iter_mut().enumerate() {
+        item.is_primary = idx == primary_idx;
+    }
+    let link = links
+        .get(primary_idx)
+        .map(|l| l.url.clone())
+        .unwrap_or_default();
     let notes = raw.location.trim().to_string();
 
     let (kind, schedule, instance_suffix) = if raw.all_day_event {
@@ -952,10 +966,12 @@ mod tests {
                 BodyLinkRule {
                     label: "腾讯会议".into(),
                     pattern: r"https://meeting\.tencent\.com/dm/\S+".into(),
+                    is_primary: false,
                 },
                 BodyLinkRule {
                     label: "飞书文档".into(),
                     pattern: r"https://docs\.example\.com/\S+".into(),
+                    is_primary: true,
                 },
             ],
             "",
@@ -977,12 +993,15 @@ mod tests {
         };
 
         let todo = map_appointment_to_external_todo_with_rules(&raw, true, &rules).unwrap();
-        assert_eq!(todo.link, "https://meeting.tencent.com/dm/RoomA");
+        // Rule 2 is marked is_primary: true, so its extracted URL becomes todo.link
+        assert_eq!(todo.link, "https://docs.example.com/prd-1");
         assert_eq!(todo.links.len(), 4);
         assert_eq!(todo.links[0].label, "腾讯会议");
+        assert!(!todo.links[0].is_primary);
         assert_eq!(todo.links[1].url, "https://meeting.tencent.com/dm/RoomB");
         assert_eq!(todo.links[2].label, "飞书文档");
         assert_eq!(todo.links[2].url, "https://docs.example.com/prd-1");
+        assert!(todo.links[2].is_primary);
         assert_eq!(
             todo.links[3].url,
             "https://teams.microsoft.com/l/meetup-join/backup"

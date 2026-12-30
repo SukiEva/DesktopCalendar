@@ -131,8 +131,16 @@ onUnmounted(() => {
       >
         <ExternalLink class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-xs font-medium text-[var(--ink-strong)]">
-            {{ formatLinkLabel(item) }}
+          <div class="flex items-center gap-1.5">
+            <span class="truncate text-xs font-medium text-[var(--ink-strong)]">
+              {{ formatLinkLabel(item) }}
+            </span>
+            <span
+              v-if="item.is_primary"
+              class="shrink-0 rounded bg-[var(--accent-soft)] px-1 py-0.5 text-[9px] font-medium text-[var(--accent-ink)]"
+            >
+              {{ t('links.defaultBadge') }}
+            </span>
           </div>
           <div class="truncate text-[10px] text-[var(--ink-muted)]">
             {{ item.url }}

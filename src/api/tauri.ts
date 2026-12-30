@@ -334,20 +334,26 @@ export async function createTodo(input: CreateTodoInput): Promise<Todo> {
   const now = Math.floor(Date.now() / 1000);
   const kind = input.kind ?? 'task';
   const schedule = input.schedule ?? { kind: 'none' };
-  const normalizedLinks =
+  const rawLinks =
     input.links !== undefined
       ? input.links
-          .map((l) => ({ label: l.label?.trim() ?? '', url: l.url?.trim() ?? '' }))
+          .map((l) => ({
+            label: l.label?.trim() ?? '',
+            url: l.url?.trim() ?? '',
+            is_primary: Boolean(l.is_primary),
+          }))
           .filter((l) => l.url.length > 0)
       : input.link?.trim()
-        ? [{ label: '', url: input.link.trim() }]
+        ? [{ label: '', url: input.link.trim(), is_primary: true }]
         : [];
+  const primaryIdx = Math.max(0, rawLinks.findIndex((l) => l.is_primary));
+  const normalizedLinks = rawLinks.map((l, i) => ({ ...l, is_primary: i === primaryIdx }));
   const todo: Todo = {
     id: `preview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     parent_id: input.parent_id ?? null,
     title: input.title.trim(),
     notes: input.notes ?? '',
-    link: normalizedLinks[0]?.url ?? '',
+    link: normalizedLinks[primaryIdx]?.url ?? '',
     links: normalizedLinks,
     kind,
     important: input.important ?? false,
@@ -381,22 +387,28 @@ export async function updateTodo(input: UpdateTodoInput): Promise<Todo> {
   if (idx === -1) throw new Error('Todo not found');
   const current = previewTodos[idx];
   const nextSchedule = input.schedule ?? current.schedule;
-  const nextLinks =
+  const rawNextLinks =
     input.links !== undefined
       ? input.links
-          .map((l) => ({ label: l.label?.trim() ?? '', url: l.url?.trim() ?? '' }))
+          .map((l) => ({
+            label: l.label?.trim() ?? '',
+            url: l.url?.trim() ?? '',
+            is_primary: Boolean(l.is_primary),
+          }))
           .filter((l) => l.url.length > 0)
       : input.link !== undefined
         ? input.link.trim()
-          ? [{ label: '', url: input.link.trim() }]
+          ? [{ label: '', url: input.link.trim(), is_primary: true }]
           : []
-        : current.links ?? (current.link ? [{ label: '', url: current.link }] : []);
+        : current.links ?? (current.link ? [{ label: '', url: current.link, is_primary: true }] : []);
+  const nextPrimaryIdx = Math.max(0, rawNextLinks.findIndex((l) => l.is_primary));
+  const nextLinks = rawNextLinks.map((l, i) => ({ ...l, is_primary: i === nextPrimaryIdx }));
   const updated: Todo = {
     ...current,
     parent_id: input.parent_id !== undefined ? input.parent_id : current.parent_id,
     title: input.title !== undefined ? input.title.trim() : current.title,
     notes: input.notes !== undefined ? input.notes : current.notes,
-    link: nextLinks[0]?.url ?? '',
+    link: nextLinks[nextPrimaryIdx]?.url ?? '',
     links: nextLinks,
     kind: input.kind ?? current.kind,
     important: input.important ?? current.important,

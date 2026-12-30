@@ -214,9 +214,11 @@ fn collect_ics_links(
     }
     let links: Vec<TodoLink> = urls
         .into_iter()
-        .map(|url| TodoLink {
+        .enumerate()
+        .map(|(idx, url)| TodoLink {
             label: String::new(),
             url,
+            is_primary: idx == 0,
         })
         .collect();
     let primary = links.first().map(|l| l.url.clone()).unwrap_or_default();

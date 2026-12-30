@@ -552,6 +552,7 @@ impl SyncEngine {
                             old_links.push(TodoLink {
                                 label: String::new(),
                                 url: old_link.trim().to_string(),
+                                is_primary: true,
                             });
                         }
                         let (next_link, next_links) = merge_external_and_local_links(
@@ -1167,6 +1168,7 @@ mod tests {
             links: vec![TodoLink {
                 label: "会议".into(),
                 url: "https://meet.example.com/v1".into(),
+                is_primary: true,
             }],
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
@@ -1191,10 +1193,12 @@ mod tests {
                 TodoLink {
                     label: "会议".into(),
                     url: "https://meet.example.com/v1".into(),
+                    is_primary: false,
                 },
                 TodoLink {
                     label: "PRD".into(),
                     url: "https://docs.example.com/prd".into(),
+                    is_primary: true,
                 },
             ]),
             kind: None,
@@ -1216,6 +1220,7 @@ mod tests {
             links: vec![TodoLink {
                 label: "会议".into(),
                 url: "https://meet.example.com/v2".into(),
+                is_primary: true,
             }],
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
@@ -1235,11 +1240,16 @@ mod tests {
         .unwrap();
         assert_eq!(r.updated, 1);
 
+        // User explicitly set PRD as primary, so primary link stays PRD even after upstream updated v1 -> v2
         let after = db.list_todos(true).unwrap().pop().unwrap();
-        assert_eq!(after.link, "https://meet.example.com/v2");
-        assert_eq!(after.links.len(), 2);
-        assert_eq!(after.links[0].url, "https://meet.example.com/v2");
-        assert_eq!(after.links[1].label, "PRD");
-        assert_eq!(after.links[1].url, "https://docs.example.com/prd");
+        assert_eq!(after.link, "https://docs.example.com/prd");
+        assert!(after.links.iter().any(|l| l.url == "https://meet.example.com/v2" && !l.is_primary));
+        let prd = after
+            .links
+            .iter()
+            .find(|l| l.url == "https://docs.example.com/prd")
+            .expect("local PRD link should be preserved");
+        assert_eq!(prd.label, "PRD");
+        assert!(prd.is_primary);
     }
 }

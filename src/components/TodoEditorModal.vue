@@ -43,7 +43,7 @@ const titleInputRef = ref<HTMLInputElement | null>(null);
 const parentId = ref<string | null>(null);
 const title = ref('');
 const notes = ref('');
-const links = ref<TodoLink[]>([{ label: '', url: '' }]);
+const links = ref<TodoLink[]>([{ label: '', url: '', is_primary: true }]);
 const kind = ref<TodoKind>('task');
 const important = ref(false);
 const urgent = ref(false);
@@ -135,8 +135,12 @@ watch(
       const existingLinks = getTodoLinks(t);
       links.value =
         existingLinks.length > 0
-          ? existingLinks.map((l) => ({ label: l.label ?? '', url: l.url ?? '' }))
-          : [{ label: '', url: '' }];
+          ? existingLinks.map((l, i) => ({
+              label: l.label ?? '',
+              url: l.url ?? '',
+              is_primary: l.is_primary ?? i === 0,
+            }))
+          : [{ label: '', url: '', is_primary: true }];
       kind.value = t.kind;
       important.value = t.important;
       urgent.value = t.urgent;
@@ -150,10 +154,14 @@ watch(
       notes.value = d.notes ?? '';
       const draftLinks =
         d.links && d.links.length > 0
-          ? d.links.map((l) => ({ label: l.label ?? '', url: l.url ?? '' }))
+          ? d.links.map((l, i) => ({
+              label: l.label ?? '',
+              url: l.url ?? '',
+              is_primary: l.is_primary ?? i === 0,
+            }))
           : d.link?.trim()
-            ? [{ label: '', url: d.link.trim() }]
-            : [{ label: '', url: '' }];
+            ? [{ label: '', url: d.link.trim(), is_primary: true }]
+            : [{ label: '', url: '', is_primary: true }];
       links.value = draftLinks;
       kind.value = d.kind ?? 'task';
       important.value = d.important ?? false;
@@ -301,9 +309,14 @@ function handleSubmit() {
     cleanedLinks.push({
       label: item.label.trim(),
       url: trimmedUrl,
+      is_primary: Boolean(item.is_primary),
     });
   }
-  const primaryLink = cleanedLinks[0]?.url ?? '';
+  const primaryIdx = Math.max(0, cleanedLinks.findIndex((l) => l.is_primary));
+  cleanedLinks.forEach((l, i) => {
+    l.is_primary = i === primaryIdx;
+  });
+  const primaryLink = cleanedLinks[primaryIdx]?.url ?? '';
 
   const remindVal = schedule.kind === 'timed' ? remindBefore.value : null;
   const recurrenceVal: RecurrenceRule | null =
@@ -349,15 +362,25 @@ function handleSubmit() {
 }
 
 function addLinkRow() {
-  links.value.push({ label: '', url: '' });
+  links.value.push({ label: '', url: '', is_primary: links.value.length === 0 });
+}
+
+function setPrimaryLinkRow(index: number) {
+  links.value.forEach((item, idx) => {
+    item.is_primary = idx === index;
+  });
 }
 
 function removeLinkRow(index: number) {
   if (links.value.length <= 1) {
-    links.value = [{ label: '', url: '' }];
+    links.value = [{ label: '', url: '', is_primary: true }];
     return;
   }
+  const wasPrimary = Boolean(links.value[index]?.is_primary);
   links.value.splice(index, 1);
+  if (wasPrimary && links.value.length > 0) {
+    links.value[0].is_primary = true;
+  }
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -659,6 +682,24 @@ function handleKeydown(e: KeyboardEvent) {
             :key="idx"
             class="flex items-center gap-1.5"
           >
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="Boolean(item.is_primary)"
+              :title="t('editor.primaryLinkTip')"
+              class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition"
+              :class="
+                item.is_primary
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  : 'border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)]'
+              "
+              @click="setPrimaryLinkRow(idx)"
+            >
+              <span
+                v-if="item.is_primary"
+                class="h-2 w-2 rounded-full bg-[var(--accent)]"
+              />
+            </button>
             <input
               v-model="item.label"
               type="text"

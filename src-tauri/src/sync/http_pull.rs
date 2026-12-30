@@ -109,17 +109,21 @@ impl ExternalTodoWire {
         };
 
         let mut links = self.links;
+        let has_explicit_primary = links.iter().any(|l| l.is_primary);
         if !self.link.trim().is_empty() && !links.iter().any(|l| l.url.trim() == self.link.trim()) {
             links.insert(
                 0,
                 TodoLink {
                     label: String::new(),
                     url: self.link.trim().to_string(),
+                    is_primary: !has_explicit_primary,
                 },
             );
         }
         let primary_link = links
-            .first()
+            .iter()
+            .find(|l| l.is_primary)
+            .or_else(|| links.first())
             .map(|l| l.url.trim().to_string())
             .unwrap_or_else(|| self.link.trim().to_string());
 

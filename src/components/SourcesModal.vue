@@ -177,6 +177,7 @@ const newWindowFutureDays = ref(90);
 interface OutlookBodyLinkRule {
   label: string;
   pattern: string;
+  is_primary?: boolean;
 }
 
 const newOutlookBodyLinkRules = ref<OutlookBodyLinkRule[]>([]);
@@ -335,10 +336,11 @@ function toggleConfigureOutlookSource(src: SourceView) {
     editOutlookBodyLinkRules.value = rawRules.map((r: Record<string, unknown>) => ({
       label: String(r?.label ?? ''),
       pattern: String(r?.pattern ?? ''),
+      is_primary: Boolean(r?.is_primary),
     }));
   } else {
     const legacy = String(src.config_json?.body_link_regex ?? '').trim();
-    editOutlookBodyLinkRules.value = legacy ? [{ label: '', pattern: legacy }] : [];
+    editOutlookBodyLinkRules.value = legacy ? [{ label: '', pattern: legacy, is_primary: false }] : [];
   }
   editOutlookPastDays.value = Number(src.config_json?.window_past_days ?? 7);
   editOutlookFutureDays.value = Number(src.config_json?.window_future_days ?? 90);
@@ -357,7 +359,11 @@ async function saveOutlookSourceConfig(src: SourceView) {
         window_future_days: clampWindowDays(editOutlookFutureDays.value, 1, 90),
         body_link_regex: '',
         body_link_rules: editOutlookBodyLinkRules.value
-          .map((r) => ({ label: r.label.trim(), pattern: r.pattern.trim() }))
+          .map((r) => ({
+            label: r.label.trim(),
+            pattern: r.pattern.trim(),
+            is_primary: Boolean(r.is_primary),
+          }))
           .filter((r) => r.pattern.length > 0),
       },
     });
@@ -1060,7 +1066,11 @@ async function handleAddSource() {
             exclude_declined: true,
             body_link_regex: '',
             body_link_rules: newOutlookBodyLinkRules.value
-              .map((r) => ({ label: r.label.trim(), pattern: r.pattern.trim() }))
+              .map((r) => ({
+                label: r.label.trim(),
+                pattern: r.pattern.trim(),
+                is_primary: Boolean(r.is_primary),
+              }))
               .filter((r) => r.pattern.length > 0),
             default_important: false,
             default_urgent: false,
@@ -2655,6 +2665,28 @@ async function handleCheckUpdates() {
                       :key="rIdx"
                       class="flex items-center gap-1.5"
                     >
+                      <button
+                        type="button"
+                        role="radio"
+                        :aria-checked="Boolean(rule.is_primary)"
+                        :title="t('settings.outlookRulePrimaryTip')"
+                        class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition"
+                        :class="
+                          rule.is_primary
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)]'
+                        "
+                        @click="
+                          newOutlookBodyLinkRules.forEach((r, i) => {
+                            r.is_primary = i === rIdx ? !r.is_primary : false;
+                          })
+                        "
+                      >
+                        <span
+                          v-if="rule.is_primary"
+                          class="h-2 w-2 rounded-full bg-[var(--accent)]"
+                        />
+                      </button>
                       <input
                         v-model="rule.label"
                         type="text"
@@ -2941,6 +2973,28 @@ async function handleCheckUpdates() {
                       :key="rIdx"
                       class="flex items-center gap-1.5"
                     >
+                      <button
+                        type="button"
+                        role="radio"
+                        :aria-checked="Boolean(rule.is_primary)"
+                        :title="t('settings.outlookRulePrimaryTip')"
+                        class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition"
+                        :class="
+                          rule.is_primary
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)]'
+                        "
+                        @click="
+                          editOutlookBodyLinkRules.forEach((r, i) => {
+                            r.is_primary = i === rIdx ? !r.is_primary : false;
+                          })
+                        "
+                      >
+                        <span
+                          v-if="rule.is_primary"
+                          class="h-2 w-2 rounded-full bg-[var(--accent)]"
+                        />
+                      </button>
                       <input
                         v-model="rule.label"
                         type="text"
