@@ -356,6 +356,8 @@ impl Default for ReminderSettings {
 pub struct GeneralSettings {
     pub autostart: bool,
     pub global_shortcut: String,
+    #[serde(default)]
+    pub start_minimized_to_tray: bool,
 }
 
 impl Default for GeneralSettings {
@@ -363,6 +365,7 @@ impl Default for GeneralSettings {
         Self {
             autostart: false,
             global_shortcut: "CmdOrCtrl+Shift+D".to_string(),
+            start_minimized_to_tray: false,
         }
     }
 }

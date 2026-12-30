@@ -87,6 +87,7 @@ pub fn create_todo(
     input: CreateTodoInput,
 ) -> Result<Todo, ApiError> {
     let todo = db.create_todo(input).map_err(ApiError::from)?;
+    crate::server::bump_data_version();
     let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
     Ok(todo)
 }
@@ -98,6 +99,7 @@ pub fn update_todo(
     input: UpdateTodoInput,
 ) -> Result<Todo, ApiError> {
     let todo = db.update_todo(input).map_err(ApiError::from)?;
+    crate::server::bump_data_version();
     let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
     Ok(todo)
 }
@@ -112,6 +114,7 @@ pub fn toggle_todo_complete(
     let todo = db
         .toggle_todo_complete(&id, completed)
         .map_err(ApiError::from)?;
+    crate::server::bump_data_version();
     let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
     Ok(todo)
 }
@@ -123,6 +126,7 @@ pub fn delete_todo(
     id: String,
 ) -> Result<(), ApiError> {
     db.delete_todo(&id).map_err(ApiError::from)?;
+    crate::server::bump_data_version();
     let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
     Ok(())
 }
@@ -134,6 +138,7 @@ pub fn reorder_todos(
     ordered_ids: Vec<String>,
 ) -> Result<(), ApiError> {
     db.reorder_todos(&ordered_ids).map_err(ApiError::from)?;
+    crate::server::bump_data_version();
     let _ = app.emit("todos:changed", TodosChangedPayload { reason: "reorder" });
     Ok(())
 }
@@ -153,6 +158,7 @@ pub fn reschedule_todos(
     let pairs: Vec<(String, Schedule)> = items.into_iter().map(|i| (i.id, i.schedule)).collect();
     let updated = db.reschedule_todos(&pairs).map_err(ApiError::from)?;
     if updated > 0 {
+        crate::server::bump_data_version();
         let _ = app.emit("todos:changed", TodosChangedPayload { reason: "crud" });
     }
     Ok(updated)
@@ -1177,6 +1183,53 @@ pub fn open_plugins_dir(
     }
 }
 
+fn resolve_pecofence_plugin_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("pecofence-plugin"));
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("pecofence-plugin"));
+        candidates.push(res_dir.join("dist-pecofence"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("dist-pecofence"));
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join("dist-pecofence"));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.join("plugin.json").exists())
+}
+
+#[tauri::command]
+pub fn open_pecofence_plugin_dir(app: AppHandle) -> Result<String, ApiError> {
+    let dir = resolve_pecofence_plugin_dir(&app).ok_or_else(|| ApiError {
+        code: "PECOFENCE_PLUGIN_NOT_FOUND".into(),
+        message: "PecoFence plugin folder not found. Run `pnpm build:pecofence` or use the Windows release package.".into(),
+    })?;
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(&dir).status();
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(&dir).status();
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open").arg(&dir).status();
+
+    match status {
+        Ok(_) => Ok(dir.to_string_lossy().to_string()),
+        Err(e) => Err(ApiError {
+            code: "OPEN_DIR_FAILED".into(),
+            message: e.to_string(),
+        }),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestPluginSourceInput {
@@ -1245,7 +1298,7 @@ struct JsonItemsEnvelope {
     items: Vec<crate::sync::ExternalTodo>,
 }
 
-fn parse_local_import_items(
+pub(crate) fn parse_local_import_items(
     format: &str,
     content: &str,
     now: i64,

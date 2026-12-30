@@ -115,7 +115,12 @@ pub fn run() {
                     }
                 }
                 let _ = window.set_resizable(!settings.window.locked);
-                if settings.window.mode == crate::domain::WindowMode::Desktop {
+                let start_hidden = settings.general.start_minimized_to_tray
+                    || std::env::args().any(|a| a == "--minimized" || a == "--headless");
+                if start_hidden {
+                    let _ = window.hide();
+                    platform::set_webview_low_memory(&window, true);
+                } else if settings.window.mode == crate::domain::WindowMode::Desktop {
                     platform::set_webview_low_memory(&window, true);
                 }
 
@@ -308,6 +313,7 @@ pub fn run() {
                     let db = handle.state::<Arc<Database>>();
                     if let Ok(changed) = db.auto_complete_ended_meetings(Utc::now().timestamp()) {
                         if changed > 0 {
+                            server::bump_data_version();
                             let _ = handle.emit(
                                 "todos:changed",
                                 serde_json::json!({ "reason": "auto_complete" }),
@@ -442,6 +448,7 @@ pub fn run() {
                             };
                             if let Ok(report) = sync_res {
                                 if report.created + report.updated + report.deleted > 0 {
+                                    server::bump_data_version();
                                     let _ = sync_handle.emit(
                                         "todos:changed",
                                         serde_json::json!({ "reason": "sync" }),
@@ -493,6 +500,7 @@ pub fn run() {
             commands::install_plugin_package,
             commands::uninstall_plugin,
             commands::open_plugins_dir,
+            commands::open_pecofence_plugin_dir,
             commands::test_plugin_source,
             commands::get_plugin_source_logs,
         ])

@@ -1,7 +1,19 @@
+pub mod bridge;
 pub mod mcp;
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+static DATA_VERSION: AtomicU64 = AtomicU64::new(1);
+
+pub fn bump_data_version() -> u64 {
+    DATA_VERSION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+pub fn current_data_version() -> u64 {
+    DATA_VERSION.load(Ordering::Relaxed)
+}
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -24,6 +36,7 @@ pub(crate) struct PushAppState {
     pub(crate) db: Arc<Database>,
     pub(crate) token: String,
     pub(crate) on_change: Option<OnChangeCallback>,
+    pub(crate) registry: Option<Arc<crate::plugins::registry::PluginRegistry>>,
 }
 
 #[derive(Serialize)]
@@ -37,7 +50,7 @@ struct ErrorDetail<'a> {
     message: String,
 }
 
-fn json_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+pub(crate) fn json_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
     (
         status,
         Json(ErrorBody {
@@ -211,6 +224,8 @@ async fn delete_item_handler(
 fn build_router(state: PushAppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health_handler))
+        .route("/api/v1/version", get(bridge::version_handler))
+        .route("/api/v1/bridge", post(bridge::bridge_handler))
         .route(
             "/api/v1/sources/{source_id}/snapshot",
             put(put_snapshot_handler),
@@ -257,16 +272,21 @@ impl LocalPushServerManager {
 
         let port = cfg.port;
         let db = app.state::<Arc<Database>>().inner().clone();
+        let registry = app
+            .try_state::<Arc<crate::plugins::registry::PluginRegistry>>()
+            .map(|r| r.inner().clone());
         let emit_app = app.clone();
         let state = PushAppState {
             db,
             token: cfg.token.clone(),
             on_change: Some(Arc::new(move || {
+                bump_data_version();
                 let _ = emit_app.emit(
                     "todos:changed",
                     serde_json::json!({ "reason": "local_push" }),
                 );
             })),
+            registry,
         };
 
         tauri::async_runtime::spawn(async move {
@@ -304,6 +324,7 @@ mod tests {
             db: db.clone(),
             token: "secret-token".into(),
             on_change: None,
+            registry: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -407,6 +428,7 @@ mod tests {
             db: db.clone(),
             token: "mcp-secret".into(),
             on_change: None,
+            registry: None,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -578,6 +600,124 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_res["result"]["isError"], false);
+        assert!(db.list_todos(true).unwrap().is_empty());
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn bridge_e2e_crud_and_version_bump() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let state = PushAppState {
+            db: db.clone(),
+            token: "bridge-secret".into(),
+            on_change: None,
+            registry: None,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, build_router(state)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}/api/v1");
+
+        // 1. Unauthorized without token
+        let unauth = client.get(format!("{base}/version")).send().await.unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Read initial version
+        let v1: serde_json::Value = client
+            .get(format!("{base}/version"))
+            .bearer_auth("bridge-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let initial_ver = v1["version"].as_u64().unwrap();
+
+        // 3. Create todo via bridge
+        let created: serde_json::Value = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({
+                "command": "create_todo",
+                "args": {
+                    "input": {
+                        "title": "Bridge Task",
+                        "important": true,
+                        "urgent": false
+                    }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let todo_id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["title"], "Bridge Task");
+
+        // 4. Version bumped after write
+        let v2: serde_json::Value = client
+            .get(format!("{base}/version"))
+            .bearer_auth("bridge-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(v2["version"].as_u64().unwrap() > initial_ver);
+
+        // 5. List todos via bridge
+        let listed: Vec<serde_json::Value> = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({
+                "command": "list_todos",
+                "args": { "includeCompleted": true }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], todo_id);
+
+        // 6. Toggle complete and delete
+        let toggled: serde_json::Value = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({
+                "command": "toggle_todo_complete",
+                "args": { "id": todo_id, "completed": true }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(toggled["completed_at"].is_number());
+
+        let del_resp = client
+            .post(format!("{base}/bridge"))
+            .bearer_auth("bridge-secret")
+            .json(&serde_json::json!({
+                "command": "delete_todo",
+                "args": { "id": todo_id }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_resp.status(), StatusCode::OK);
         assert!(db.list_todos(true).unwrap().is_empty());
 
         server_task.abort();
