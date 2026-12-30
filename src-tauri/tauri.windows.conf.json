@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBuildCommand": "pnpm build && pnpm build:pecofence"
+  },
+  "bundle": {
+    "resources": {
+      "../dist-pecofence/**/*": "pecofence-plugin/"
+    }
+  }
+}
