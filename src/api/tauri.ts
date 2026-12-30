@@ -519,6 +519,12 @@ export async function setWindowMode(mode: WindowMode): Promise<WindowMode> {
   return mode;
 }
 
+export async function hideToTray(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>('hide_to_tray');
+  }
+}
+
 export async function setWindowLocked(locked: boolean): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>('set_window_locked', { locked });

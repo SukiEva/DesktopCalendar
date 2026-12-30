@@ -11,16 +11,27 @@ use tauri_plugin_notification::NotificationExt;
 
 pub struct TrayMenuState {
     pub show_item: MenuItem<Wry>,
+    pub hide_item: MenuItem<Wry>,
     pub toggle_item: MenuItem<Wry>,
     pub settings_item: MenuItem<Wry>,
     pub autostart_item: CheckMenuItem<Wry>,
     pub quit_item: MenuItem<Wry>,
 }
 
-pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+pub fn tray_labels(
+    locale: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
     if locale == "en-US" {
         (
             "Show Window",
+            "Hide to Tray (Background)",
             "Toggle Pin to Desktop",
             "Settings...",
             "Launch at Login",
@@ -29,6 +40,7 @@ pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &
     } else {
         (
             "显示主窗口",
+            "隐藏到托盘（后台运行）",
             "切换钉在桌面 / 普通窗口",
             "设置...",
             "开机自启",
@@ -39,9 +51,10 @@ pub fn tray_labels(locale: &str) -> (&'static str, &'static str, &'static str, &
 
 pub fn sync_tray_menu_state(app: &AppHandle, settings: &AppSettings) {
     if let Some(tray_state) = app.try_state::<TrayMenuState>() {
-        let (show_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
+        let (show_lbl, hide_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
             tray_labels(&settings.window.locale);
         let _ = tray_state.show_item.set_text(show_lbl);
+        let _ = tray_state.hide_item.set_text(hide_lbl);
         let _ = tray_state.toggle_item.set_text(toggle_lbl);
         let _ = tray_state.settings_item.set_text(settings_lbl);
         let _ = tray_state.autostart_item.set_text(autostart_lbl);
@@ -301,6 +314,42 @@ pub fn show_main_window(app: &AppHandle) -> Result<(), ApiError> {
         let _ = window.set_focus();
     }
     Ok(())
+}
+
+pub fn hide_main_window(app: &AppHandle) -> Result<(), ApiError> {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+        platform::set_webview_low_memory(&window, true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_to_tray(app: AppHandle) -> Result<(), ApiError> {
+    hide_main_window(&app)
+}
+
+pub fn handle_tray_left_click(app: &AppHandle) -> Result<(), ApiError> {
+    let is_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+
+    if !is_visible {
+        return show_main_window(app);
+    }
+
+    let db = app.state::<Arc<Database>>();
+    let start_minimized = db
+        .get_settings()
+        .map(|s| s.general.start_minimized_to_tray)
+        .unwrap_or(false);
+
+    if start_minimized {
+        hide_main_window(app)
+    } else {
+        toggle_window_mode_internal(app).map(|_| ())
+    }
 }
 
 pub fn toggle_autostart_from_tray(app: &AppHandle) -> Result<bool, ApiError> {

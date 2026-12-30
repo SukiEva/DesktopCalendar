@@ -213,9 +213,10 @@ pub fn run() {
             }
 
             // System tray icon & menu
-            let (show_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
+            let (show_lbl, hide_lbl, toggle_lbl, settings_lbl, autostart_lbl, quit_lbl) =
                 commands::tray_labels(&settings.window.locale);
             let show_item = MenuItem::with_id(app, "show_app", show_lbl, true, None::<&str>)?;
+            let hide_item = MenuItem::with_id(app, "hide_app", hide_lbl, true, None::<&str>)?;
             let toggle_item =
                 MenuItem::with_id(app, "toggle_mode", toggle_lbl, true, None::<&str>)?;
             let settings_item =
@@ -235,6 +236,7 @@ pub fn run() {
                 app,
                 &[
                     &show_item,
+                    &hide_item,
                     &toggle_item,
                     &settings_item,
                     &sep1,
@@ -246,6 +248,7 @@ pub fn run() {
 
             app.manage(commands::TrayMenuState {
                 show_item,
+                hide_item,
                 toggle_item,
                 settings_item,
                 autostart_item,
@@ -259,6 +262,9 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show_app" => {
                         let _ = commands::show_main_window(app);
+                    }
+                    "hide_app" => {
+                        let _ = commands::hide_main_window(app);
                     }
                     "toggle_mode" => {
                         let _ = commands::toggle_window_mode_internal(app);
@@ -282,7 +288,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let _ = commands::show_main_window(tray.app_handle());
+                        let _ = commands::handle_tray_left_click(tray.app_handle());
                     }
                 });
             #[cfg(target_os = "macos")]
@@ -480,6 +486,7 @@ pub fn run() {
             commands::regenerate_push_token,
             commands::set_window_mode,
             commands::toggle_window_mode,
+            commands::hide_to_tray,
             commands::set_window_locked,
             commands::set_window_opacity,
             commands::save_window_layout,

@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   ListTodo,
   Lock,
+  Minus,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -46,6 +47,7 @@ import {
   createTodo,
   deleteTodo,
   getSettings,
+  hideToTray,
   isPecoFenceRuntime,
   isTauriRuntime,
   listSources,
@@ -947,6 +949,20 @@ function toggleRightCollapse() {
           >
             <PanelRightOpen v-if="rightCollapsed" class="h-3.5 w-3.5" />
             <PanelRightClose v-else class="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div
+          v-if="!inPecoFence && isTauriRuntime()"
+          class="flex items-center border-l border-[var(--border)] pl-1.5"
+        >
+          <button
+            type="button"
+            class="rounded-lg p-1.5 text-[var(--ink-muted)] transition hover:bg-[var(--surface-soft)] hover:text-[var(--ink-strong)]"
+            :title="t('app.hideToTrayTitle')"
+            @click="hideToTray()"
+          >
+            <Minus class="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
