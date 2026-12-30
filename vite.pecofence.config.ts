@@ -19,12 +19,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         inlineDynamicImports: true,
-        entryFileNames: 'assets/app.js',
-        chunkFileNames: 'assets/chunk-[name].js',
+        entryFileNames: 'app.js',
+        chunkFileNames: 'chunk-[name].js',
         assetFileNames: (assetInfo) => {
           const raw = (assetInfo.name ?? 'asset').toLowerCase().replace(/[^a-z0-9._-]/g, '-');
-          if (raw.endsWith('.css')) return 'assets/app.css';
-          return `assets/${raw}`;
+          if (raw.endsWith('.css')) return 'app.css';
+          return raw;
         },
       },
     },
