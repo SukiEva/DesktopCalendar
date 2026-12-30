@@ -98,6 +98,13 @@ where
     Deserialize::deserialize(deserializer).map(Some)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoLink {
+    #[serde(default)]
+    pub label: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Todo {
     pub id: TodoId,
@@ -107,6 +114,8 @@ pub struct Todo {
     pub notes: String,
     #[serde(default)]
     pub link: String,
+    #[serde(default)]
+    pub links: Vec<TodoLink>,
     pub kind: TodoKind,
     pub important: bool,
     pub urgent: bool,
@@ -144,6 +153,8 @@ pub struct CreateTodoInput {
     #[serde(default)]
     pub link: String,
     #[serde(default)]
+    pub links: Option<Vec<TodoLink>>,
+    #[serde(default)]
     pub kind: TodoKind,
     #[serde(default)]
     pub important: bool,
@@ -166,6 +177,7 @@ pub struct UpdateTodoInput {
     pub title: Option<String>,
     pub notes: Option<String>,
     pub link: Option<String>,
+    pub links: Option<Vec<TodoLink>>,
     pub kind: Option<TodoKind>,
     pub important: Option<bool>,
     pub urgent: Option<bool>,
@@ -604,6 +616,96 @@ pub fn validate_external_url(raw: &str) -> Result<(), DomainError> {
             "link must start with http:// or https://".into(),
         ))
     }
+}
+
+pub fn normalize_and_validate_links(
+    primary_link: &str,
+    links: Option<&[TodoLink]>,
+) -> Result<(String, Vec<TodoLink>), DomainError> {
+    let mut cleaned: Vec<TodoLink> = Vec::new();
+    match links {
+        Some(items) => {
+            for item in items {
+                let url = item.url.trim();
+                if url.is_empty() {
+                    continue;
+                }
+                validate_external_url(url)?;
+                let label = item.label.trim().to_string();
+                if let Some(existing) = cleaned.iter_mut().find(|l| l.url == url) {
+                    if existing.label.is_empty() && !label.is_empty() {
+                        existing.label = label;
+                    }
+                } else {
+                    cleaned.push(TodoLink {
+                        label,
+                        url: url.to_string(),
+                    });
+                }
+            }
+        }
+        None => {
+            let trimmed = primary_link.trim();
+            if !trimmed.is_empty() {
+                validate_external_url(trimmed)?;
+                cleaned.push(TodoLink {
+                    label: String::new(),
+                    url: trimmed.to_string(),
+                });
+            }
+        }
+    }
+    let primary = cleaned.first().map(|l| l.url.clone()).unwrap_or_default();
+    Ok((primary, cleaned))
+}
+
+/// Merges newly synced external links with existing local links without overwriting
+/// user-added local links or user-customized labels.
+pub fn merge_external_and_local_links(
+    existing_links: &[TodoLink],
+    old_primary_link: &str,
+    incoming_links: &[TodoLink],
+) -> (String, Vec<TodoLink>) {
+    let mut merged: Vec<TodoLink> = Vec::new();
+    for item in incoming_links {
+        let url = item.url.trim();
+        if url.is_empty() || validate_external_url(url).is_err() {
+            continue;
+        }
+        if merged.iter().any(|l| l.url == url) {
+            continue;
+        }
+        let mut label = item.label.trim().to_string();
+        if label.is_empty() {
+            if let Some(prev) = existing_links.iter().find(|l| l.url == url && !l.label.is_empty())
+            {
+                label = prev.label.clone();
+            }
+        }
+        merged.push(TodoLink {
+            label,
+            url: url.to_string(),
+        });
+    }
+
+    let old_primary = old_primary_link.trim();
+    for prev in existing_links {
+        let url = prev.url.trim();
+        if url.is_empty() || merged.iter().any(|l| l.url == url) {
+            continue;
+        }
+        // If external sync updated/replaced the old primary link, do not duplicate the stale primary link
+        if !old_primary.is_empty() && url == old_primary && !incoming_links.is_empty() {
+            continue;
+        }
+        merged.push(TodoLink {
+            label: prev.label.trim().to_string(),
+            url: url.to_string(),
+        });
+    }
+
+    let primary = merged.first().map(|l| l.url.clone()).unwrap_or_default();
+    (primary, merged)
 }
 
 pub fn validate_todo_fields(

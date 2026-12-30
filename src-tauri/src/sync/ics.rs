@@ -7,7 +7,7 @@ use chrono::{
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ETAG, IF_NONE_MATCH};
 use serde::Deserialize;
 
-use crate::domain::{Schedule, TodoKind};
+use crate::domain::{Schedule, TodoKind, TodoLink};
 use crate::sync::{ExternalTodo, FetchOutcome, SourceError, SyncContext, SyncPayload, TodoSource};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,20 +130,97 @@ struct RawEvent {
     exdates: Vec<IcsTime>,
 }
 
-fn extract_first_http_url(text: &str) -> Option<String> {
-    for prefix in ["https://", "http://"] {
-        if let Some(start) = text.find(prefix) {
-            let slice = &text[start..];
-            let end = slice
-                .find(|c: char| c.is_whitespace() || matches!(c, '>' | ')' | ']' | '"' | '\''))
-                .unwrap_or(slice.len());
-            let candidate = slice[..end].trim_end_matches(['.', ',', ';']);
-            if candidate.len() > prefix.len() {
-                return Some(candidate.to_string());
+fn extract_all_http_urls(text: &str, max_count: usize) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut offset = 0usize;
+    while offset < text.len() && urls.len() < max_count {
+        let rest = &text[offset..];
+        let next_https = rest.find("https://");
+        let next_http = rest.find("http://");
+        let (rel, prefix_len) = match (next_https, next_http) {
+            (Some(a), Some(b)) => {
+                if a <= b {
+                    (a, 8)
+                } else {
+                    (b, 7)
+                }
             }
+            (Some(a), None) => (a, 8),
+            (None, Some(b)) => (b, 7),
+            (None, None) => break,
+        };
+        let slice = &rest[rel..];
+        let end = slice
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '>' | ')' | ']' | '"' | '\'' | '<')
+            })
+            .unwrap_or(slice.len());
+        let candidate = slice[..end].trim_end_matches(['.', ',', ';', '。', '，', '；']);
+        if candidate.len() > prefix_len && !urls.iter().any(|u| u == candidate) {
+            urls.push(candidate.to_string());
+        }
+        offset += rel + end.max(prefix_len);
+    }
+    urls
+}
+
+fn is_meeting_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    [
+        "teams.microsoft.com",
+        "zoom.us",
+        "meeting.tencent.com",
+        "vc.feishu.cn",
+        "meetings.feishu.cn",
+        "meet.google.com",
+        "webex.com",
+        "meeting.dingtalk.com",
+    ]
+    .iter()
+    .any(|d| lower.contains(d))
+}
+
+fn collect_ics_links(
+    ev_url: Option<&str>,
+    ev_location: Option<&str>,
+    notes: &str,
+) -> (String, Vec<TodoLink>) {
+    let mut urls: Vec<String> = Vec::new();
+    let mut push_unique = |u: String| {
+        if urls.len() < 8 && !urls.iter().any(|existing| existing == &u) {
+            urls.push(u);
+        }
+    };
+    if let Some(u) = ev_url {
+        let trimmed = u.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            push_unique(trimmed.to_string());
         }
     }
-    None
+    if let Some(loc) = ev_location {
+        for u in extract_all_http_urls(loc, 8) {
+            push_unique(u);
+        }
+    }
+    for u in extract_all_http_urls(notes, 8) {
+        push_unique(u);
+    }
+    // Promote first meeting link to index 0 as primary join link
+    if let Some(pos) = urls.iter().position(|u| is_meeting_url(u)) {
+        if pos > 0 {
+            let meeting = urls.remove(pos);
+            urls.insert(0, meeting);
+        }
+    }
+    let links: Vec<TodoLink> = urls
+        .into_iter()
+        .map(|url| TodoLink {
+            label: String::new(),
+            url,
+        })
+        .collect();
+    let primary = links.first().map(|l| l.url.clone()).unwrap_or_default();
+    (primary, links)
 }
 
 /// Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab).
@@ -679,12 +756,8 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
             continue;
         };
         let notes = ev.description.unwrap_or_default();
-        let link = ev
-            .url
-            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-            .or_else(|| ev.location.as_deref().and_then(extract_first_http_url))
-            .or_else(|| extract_first_http_url(&notes))
-            .unwrap_or_default();
+        let (link, links) =
+            collect_ics_links(ev.url.as_deref(), ev.location.as_deref(), &notes);
 
         match ev.dtstart {
             Some(IcsTime::Date(start_d)) => {
@@ -708,6 +781,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             notes: notes.clone(),
                             match_body: String::new(),
                             link: link.clone(),
+                            links: links.clone(),
                             kind: TodoKind::Task,
                             schedule: Schedule::AllDay {
                                 start_date: start_str,
@@ -727,6 +801,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         notes,
                         match_body: String::new(),
                         link,
+                        links,
                         kind: TodoKind::Task,
                         schedule: Schedule::AllDay {
                             start_date: start_d.format("%Y-%m-%d").to_string(),
@@ -760,6 +835,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                             notes: notes.clone(),
                             match_body: String::new(),
                             link: link.clone(),
+                            links: links.clone(),
                             kind: TodoKind::Meeting,
                             schedule: Schedule::Timed {
                                 start_at: occ_start,
@@ -779,6 +855,7 @@ pub fn parse_ics_to_todos(ics_text: &str, window_start: i64, window_end: i64) ->
                         notes,
                         match_body: String::new(),
                         link,
+                        links,
                         kind: TodoKind::Meeting,
                         schedule: Schedule::Timed {
                             start_at: start_ts,

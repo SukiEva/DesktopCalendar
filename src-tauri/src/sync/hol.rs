@@ -101,6 +101,7 @@ pub fn parse_hol_to_todos(raw: &str) -> Vec<ExternalTodo> {
             notes: current_section.clone(),
             match_body: String::new(),
             link: String::new(),
+            links: Vec::new(),
             kind: TodoKind::Task,
             schedule: Schedule::AllDay {
                 start_date: start_str,

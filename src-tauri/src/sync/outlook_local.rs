@@ -1,15 +1,22 @@
 use async_trait::async_trait;
 #[cfg(any(target_os = "windows", test))]
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_os = "windows", test))]
-use crate::domain::{Schedule, TodoKind};
+use crate::domain::{Schedule, TodoKind, TodoLink};
 #[cfg(any(target_os = "windows", test))]
 use crate::sync::ExternalTodo;
 #[cfg(target_os = "windows")]
 use crate::sync::SyncPayload;
 use crate::sync::{FetchOutcome, SourceError, SyncContext, TodoSource};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BodyLinkRule {
+    #[serde(default)]
+    pub label: String,
+    pub pattern: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct OutlookLocalConfig {
@@ -27,6 +34,8 @@ pub struct OutlookLocalConfig {
     pub default_urgent: bool,
     #[serde(default)]
     pub body_link_regex: String,
+    #[serde(default)]
+    pub body_link_rules: Vec<BodyLinkRule>,
 }
 
 pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, String> {
@@ -37,6 +46,28 @@ pub fn compile_body_link_regex(pattern: &str) -> Result<Option<regex::Regex>, St
     regex::Regex::new(trimmed)
         .map(Some)
         .map_err(|e| format!("Invalid body_link_regex: {e}"))
+}
+
+pub fn compile_body_link_rules(
+    rules: &[BodyLinkRule],
+    legacy_regex: &str,
+) -> Result<Vec<(String, regex::Regex)>, String> {
+    let mut compiled = Vec::new();
+    for rule in rules {
+        let pat = rule.pattern.trim();
+        if pat.is_empty() {
+            continue;
+        }
+        let re = regex::Regex::new(pat)
+            .map_err(|e| format!("Invalid body_link_rules pattern '{}': {e}", pat))?;
+        compiled.push((rule.label.trim().to_string(), re));
+    }
+    if compiled.is_empty() {
+        if let Some(re) = compile_body_link_regex(legacy_regex)? {
+            compiled.push((String::new(), re));
+        }
+    }
+    Ok(compiled)
 }
 
 #[cfg(target_os = "windows")]
@@ -81,9 +112,12 @@ impl TodoSource for OutlookLocalSource {
     async fn fetch(&self, ctx: &SyncContext) -> Result<FetchOutcome, SourceError> {
         #[cfg(target_os = "windows")]
         {
-            let compiled_regex = compile_body_link_regex(&self.config.body_link_regex)
-                .map_err(SourceError::Parse)?;
-            let include_body = compiled_regex.is_some() || ctx.include_body;
+            let compiled_rules = compile_body_link_rules(
+                &self.config.body_link_rules,
+                &self.config.body_link_regex,
+            )
+            .map_err(SourceError::Parse)?;
+            let include_body = !compiled_rules.is_empty() || ctx.include_body;
             let window_start =
                 ctx.now_utc - self.config.window_past_days.clamp(0, MAX_WINDOW_DAYS) * 86_400;
             let window_end =
@@ -98,10 +132,10 @@ impl TodoSource for OutlookLocalSource {
             let todos: Vec<ExternalTodo> = raw_items
                 .into_iter()
                 .filter_map(|raw| {
-                    map_appointment_to_external_todo(
+                    map_appointment_to_external_todo_with_rules(
                         &raw,
                         exclude_declined,
-                        compiled_regex.as_ref(),
+                        &compiled_rules,
                     )
                 })
                 .collect();
@@ -176,52 +210,89 @@ pub(crate) fn extract_meeting_link(location: &str) -> String {
 }
 
 #[cfg(any(target_os = "windows", test))]
-pub(crate) fn extract_link_from_body(body: &str, re: &regex::Regex) -> Option<String> {
-    if body.is_empty() {
-        return None;
+pub(crate) fn extract_links_from_body(
+    body: &str,
+    rules: &[(String, regex::Regex)],
+) -> Vec<TodoLink> {
+    if body.is_empty() || rules.is_empty() {
+        return Vec::new();
     }
-    for caps in re.captures_iter(body) {
-        let Some(m) = caps.get(1).or_else(|| caps.get(0)) else {
-            continue;
-        };
-        let candidate = m.as_str().trim().trim_matches(|c: char| {
-            matches!(
-                c,
-                '<' | '>'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | ','
-                    | ';'
-                    | '"'
-                    | '\''
-                    | '.'
-                    | '。'
-                    | '，'
-                    | '；'
-                    | '）'
-                    | '（'
-                    | '】'
-                    | '【'
-                    | '》'
-                    | '《'
-            )
-        });
-        if (candidate.starts_with("https://") && candidate.len() > "https://".len())
-            || (candidate.starts_with("http://") && candidate.len() > "http://".len())
-        {
-            return Some(candidate.to_string());
+    let mut results: Vec<TodoLink> = Vec::new();
+    for (label, re) in rules {
+        for caps in re.captures_iter(body) {
+            let Some(m) = caps.get(1).or_else(|| caps.get(0)) else {
+                continue;
+            };
+            let candidate = m.as_str().trim().trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '<' | '>'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | ','
+                        | ';'
+                        | '"'
+                        | '\''
+                        | '.'
+                        | '。'
+                        | '，'
+                        | '；'
+                        | '）'
+                        | '（'
+                        | '】'
+                        | '【'
+                        | '》'
+                        | '《'
+                )
+            });
+            if (candidate.starts_with("https://") && candidate.len() > "https://".len())
+                || (candidate.starts_with("http://") && candidate.len() > "http://".len())
+            {
+                if let Some(existing) = results.iter_mut().find(|l| l.url == candidate) {
+                    if existing.label.is_empty() && !label.is_empty() {
+                        existing.label = label.clone();
+                    }
+                } else {
+                    results.push(TodoLink {
+                        label: label.clone(),
+                        url: candidate.to_string(),
+                    });
+                }
+            }
         }
     }
-    None
+    results
 }
 
 #[cfg(any(target_os = "windows", test))]
+#[allow(dead_code)]
+pub(crate) fn extract_link_from_body(body: &str, re: &regex::Regex) -> Option<String> {
+    extract_links_from_body(body, &[(String::new(), re.clone())])
+        .into_iter()
+        .next()
+        .map(|l| l.url)
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[allow(dead_code)]
 pub(crate) fn map_appointment_to_external_todo(
     raw: &RawOutlookAppointment,
     exclude_declined: bool,
     body_link_regex: Option<&regex::Regex>,
+) -> Option<ExternalTodo> {
+    let rules: Vec<(String, regex::Regex)> = body_link_regex
+        .map(|re| vec![(String::new(), re.clone())])
+        .unwrap_or_default();
+    map_appointment_to_external_todo_with_rules(raw, exclude_declined, &rules)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn map_appointment_to_external_todo_with_rules(
+    raw: &RawOutlookAppointment,
+    exclude_declined: bool,
+    body_link_rules: &[(String, regex::Regex)],
 ) -> Option<ExternalTodo> {
     let title = raw.subject.trim();
     if title.is_empty() {
@@ -240,9 +311,15 @@ pub(crate) fn map_appointment_to_external_todo(
     let start_naive = ole_date_to_naive(raw.start_ole)?;
     let end_naive = ole_date_to_naive(raw.end_ole).unwrap_or(start_naive);
 
-    let link = body_link_regex
-        .and_then(|re| extract_link_from_body(&raw.body, re))
-        .unwrap_or_else(|| extract_meeting_link(&raw.location));
+    let mut links = extract_links_from_body(&raw.body, body_link_rules);
+    let loc_link = extract_meeting_link(&raw.location);
+    if !loc_link.is_empty() && !links.iter().any(|l| l.url == loc_link) {
+        links.push(TodoLink {
+            label: String::new(),
+            url: loc_link,
+        });
+    }
+    let link = links.first().map(|l| l.url.clone()).unwrap_or_default();
     let notes = raw.location.trim().to_string();
 
     let (kind, schedule, instance_suffix) = if raw.all_day_event {
@@ -307,6 +384,7 @@ pub(crate) fn map_appointment_to_external_todo(
         notes,
         match_body: raw.body.clone(),
         link,
+        links,
         kind,
         schedule,
         important: None,
@@ -862,6 +940,52 @@ mod tests {
         assert_eq!(
             filter,
             "[Start] <= '2026-12-21 18:15' AND [End] >= '2026-12-09 09:30'"
+        );
+    }
+
+    #[test]
+    fn extracts_multiple_labeled_links_from_body_rules_and_merges_location() {
+        let start_ole = 46371.375;
+        let end_ole = 46371.4166666667;
+        let rules = compile_body_link_rules(
+            &[
+                BodyLinkRule {
+                    label: "腾讯会议".into(),
+                    pattern: r"https://meeting\.tencent\.com/dm/\S+".into(),
+                },
+                BodyLinkRule {
+                    label: "飞书文档".into(),
+                    pattern: r"https://docs\.example\.com/\S+".into(),
+                },
+            ],
+            "",
+        )
+        .unwrap();
+
+        let raw = RawOutlookAppointment {
+            entry_id: "E8".into(),
+            global_id: "G8".into(),
+            subject: "Product Review".into(),
+            location: "https://teams.microsoft.com/l/meetup-join/backup".into(),
+            body: "主会场：https://meeting.tencent.com/dm/RoomA 备选：https://meeting.tencent.com/dm/RoomB\nPRD：https://docs.example.com/prd-1".into(),
+            start_ole,
+            end_ole,
+            all_day_event: false,
+            is_recurring: false,
+            meeting_status: 1,
+            response_status: 3,
+        };
+
+        let todo = map_appointment_to_external_todo_with_rules(&raw, true, &rules).unwrap();
+        assert_eq!(todo.link, "https://meeting.tencent.com/dm/RoomA");
+        assert_eq!(todo.links.len(), 4);
+        assert_eq!(todo.links[0].label, "腾讯会议");
+        assert_eq!(todo.links[1].url, "https://meeting.tencent.com/dm/RoomB");
+        assert_eq!(todo.links[2].label, "飞书文档");
+        assert_eq!(todo.links[2].url, "https://docs.example.com/prd-1");
+        assert_eq!(
+            todo.links[3].url,
+            "https://teams.microsoft.com/l/meetup-join/backup"
         );
     }
 }

@@ -6,9 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
 use crate::domain::{
-    compute_next_schedule, normalize_and_validate_recurrence, validate_todo_fields, AppSettings,
-    CreateSourceInput, CreateTodoInput, DomainError, RecurrenceRule, ReminderSettings, Schedule,
-    SourceType, SourceView, Todo, TodoKind, UpdateSourceInput, UpdateTodoInput, WindowSettings,
+    compute_next_schedule, normalize_and_validate_links, normalize_and_validate_recurrence,
+    validate_todo_fields, AppSettings, CreateSourceInput, CreateTodoInput, DomainError,
+    RecurrenceRule, ReminderSettings, Schedule, SourceType, SourceView, Todo, TodoKind, TodoLink,
+    UpdateSourceInput, UpdateTodoInput, WindowSettings,
 };
 
 const MIGRATION_0001: &str = include_str!("../../migrations/0001_init.sql");
@@ -281,6 +282,33 @@ impl Database {
             )?;
             tx.commit()?;
         }
+
+        // Migration v7: add `links_json` for labeled multi-link support on todos
+        let applied_v7: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 7",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if applied_v7.is_none() {
+            let has_links_json: bool = conn
+                .prepare("PRAGMA table_info(todos)")?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|name| name == "links_json");
+            let tx = conn.unchecked_transaction()?;
+            if !has_links_json {
+                tx.execute_batch(
+                    "ALTER TABLE todos ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]';",
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (7, ?1)",
+                params![Utc::now().timestamp()],
+            )?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -295,14 +323,14 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id, recurrence_json
+                        sort_order, created_at, updated_at, parent_id, recurrence_json, links_json
                  FROM todos
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
             } else {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id, recurrence_json
+                        sort_order, created_at, updated_at, parent_id, recurrence_json, links_json
                  FROM todos
                  WHERE completed_at IS NULL
                  ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at DESC"
@@ -328,7 +356,10 @@ impl Database {
         } else {
             None
         };
-        validate_todo_fields(&input.title, &input.link, input.kind, &input.schedule, remind)?;
+        let (primary_link, links) =
+            normalize_and_validate_links(&input.link, input.links.as_deref())?;
+        validate_todo_fields(&input.title, &primary_link, input.kind, &input.schedule, remind)?;
+        let links_json = serde_json::to_string(&links)?;
         let recurrence = normalize_and_validate_recurrence(input.recurrence, &input.schedule)?;
         let recurrence_json = recurrence
             .as_ref()
@@ -350,16 +381,17 @@ impl Database {
             }
             conn.execute(
                 "INSERT INTO todos (
-                    id, parent_id, title, notes, link, kind, important, urgent,
+                    id, parent_id, title, notes, link, links_json, kind, important, urgent,
                     schedule_kind, start_date, end_date, start_at, end_at,
                     recurrence_json, remind_before_minutes, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     id,
                     parent_id,
                     input.title.trim(),
                     input.notes,
-                    input.link.trim(),
+                    primary_link,
+                    links_json,
                     input.kind.as_str(),
                     i64::from(input.important),
                     i64::from(input.urgent),
@@ -396,7 +428,14 @@ impl Database {
             };
             let title = input.title.unwrap_or(current.title);
             let notes = input.notes.unwrap_or(current.notes);
-            let link = input.link.unwrap_or(current.link);
+            let (link, links) = if let Some(raw_links) = input.links {
+                normalize_and_validate_links("", Some(&raw_links))?
+            } else if let Some(raw_link) = input.link {
+                normalize_and_validate_links(&raw_link, None)?
+            } else {
+                (current.link, current.links)
+            };
+            let links_json = serde_json::to_string(&links)?;
             let kind = input.kind.unwrap_or(current.kind);
             let important = input.important.unwrap_or(current.important);
             let urgent = input.urgent.unwrap_or(current.urgent);
@@ -424,11 +463,11 @@ impl Database {
 
             conn.execute(
                 "UPDATE todos
-                 SET parent_id = ?2, title = ?3, notes = ?4, link = ?5, kind = ?6,
-                     important = ?7, urgent = ?8,
-                     schedule_kind = ?9, start_date = ?10, end_date = ?11,
-                     start_at = ?12, end_at = ?13, recurrence_json = ?14,
-                     remind_before_minutes = ?15, updated_at = ?16
+                 SET parent_id = ?2, title = ?3, notes = ?4, link = ?5, links_json = ?6, kind = ?7,
+                     important = ?8, urgent = ?9,
+                     schedule_kind = ?10, start_date = ?11, end_date = ?12,
+                     start_at = ?13, end_at = ?14, recurrence_json = ?15,
+                     remind_before_minutes = ?16, updated_at = ?17
                  WHERE id = ?1",
                 params![
                     input.id,
@@ -436,6 +475,7 @@ impl Database {
                     title.trim(),
                     notes,
                     link.trim(),
+                    links_json,
                     kind.as_str(),
                     i64::from(important),
                     i64::from(urgent),
@@ -578,7 +618,7 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id, recurrence_json
+                        sort_order, created_at, updated_at, parent_id, recurrence_json, links_json
                  FROM todos
                  WHERE kind = 'meeting'
                    AND completed_at IS NULL
@@ -645,7 +685,7 @@ impl Database {
                 "SELECT id, title, notes, link, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         remind_before_minutes, completed_at, source_id, external_id,
-                        sort_order, created_at, updated_at, parent_id, recurrence_json
+                        sort_order, created_at, updated_at, parent_id, recurrence_json, links_json
                  FROM todos
                  WHERE schedule_kind = 'timed'
                    AND completed_at IS NULL
@@ -1125,18 +1165,20 @@ fn spawn_next_recurring_todo(
     let next_id = Uuid::now_v7().to_string();
     let (sk, sd, ed, sa, ea) = schedule_to_columns(next_schedule);
     let recurrence_json = serde_json::to_string(rule)?;
+    let links_json = serde_json::to_string(&current.links)?;
     conn.execute(
         "INSERT INTO todos (
-            id, parent_id, title, notes, link, kind, important, urgent,
+            id, parent_id, title, notes, link, links_json, kind, important, urgent,
             schedule_kind, start_date, end_date, start_at, end_at,
             recurrence_json, remind_before_minutes, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             next_id,
             current.parent_id,
             current.title,
             current.notes,
             current.link,
+            links_json,
             current.kind.as_str(),
             i64::from(current.important),
             i64::from(current.urgent),
@@ -1159,7 +1201,7 @@ fn get_todo_by_id(conn: &Connection, id: &str) -> Result<Todo, DomainError> {
         "SELECT id, title, notes, link, kind, important, urgent,
                 schedule_kind, start_date, end_date, start_at, end_at,
                 remind_before_minutes, completed_at, source_id, external_id,
-                sort_order, created_at, updated_at, parent_id, recurrence_json
+                sort_order, created_at, updated_at, parent_id, recurrence_json, links_json
          FROM todos WHERE id = ?1",
         params![id],
         map_todo_row,
@@ -1187,13 +1229,26 @@ fn map_todo_row(row: &Row<'_>) -> rusqlite::Result<Todo> {
     let recurrence = recurrence_raw
         .as_deref()
         .and_then(|s| serde_json::from_str::<RecurrenceRule>(s).ok());
+    let link: String = row.get(3)?;
+    let links_raw: Option<String> = row.get(21)?;
+    let mut links: Vec<TodoLink> = links_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Vec<TodoLink>>(s).ok())
+        .unwrap_or_default();
+    if links.is_empty() && !link.trim().is_empty() {
+        links.push(TodoLink {
+            label: String::new(),
+            url: link.trim().to_string(),
+        });
+    }
 
     Ok(Todo {
         id: row.get(0)?,
         parent_id: row.get(19)?,
         title: row.get(1)?,
         notes: row.get(2)?,
-        link: row.get(3)?,
+        link,
+        links,
         kind,
         important: row.get::<_, i64>(5)? != 0,
         urgent: row.get::<_, i64>(6)? != 0,
@@ -1230,6 +1285,8 @@ pub struct TodoBackupRow {
     pub title: String,
     pub notes: String,
     pub link: String,
+    #[serde(default)]
+    pub links_json: Option<String>,
     pub kind: String,
     pub important: bool,
     pub urgent: bool,
@@ -1301,7 +1358,7 @@ impl Database {
                         schedule_kind, start_date, end_date, start_at, end_at,
                         recurrence_json, remind_before_minutes, reminded_for_start_at,
                         completed_at, auto_completed_for_end_at, source_id, external_id,
-                        sort_order, created_at, updated_at
+                        sort_order, created_at, updated_at, links_json
                  FROM todos
                  ORDER BY created_at ASC",
             )?;
@@ -1313,6 +1370,7 @@ impl Database {
                         title: r.get(2)?,
                         notes: r.get(3)?,
                         link: r.get(4)?,
+                        links_json: r.get(23)?,
                         kind: r.get(5)?,
                         important: r.get::<_, i64>(6)? != 0,
                         urgent: r.get::<_, i64>(7)? != 0,
@@ -1394,19 +1452,30 @@ impl Database {
             }
 
             for t in &snapshot.todos {
+                let resolved_links_json = t.links_json.clone().unwrap_or_else(|| {
+                    if t.link.trim().is_empty() {
+                        "[]".to_string()
+                    } else {
+                        serde_json::to_string(&vec![TodoLink {
+                            label: String::new(),
+                            url: t.link.trim().to_string(),
+                        }])
+                        .unwrap_or_else(|_| "[]".to_string())
+                    }
+                });
                 tx.execute(
                     "INSERT INTO todos (
-                        id, parent_id, title, notes, link, kind, important, urgent,
+                        id, parent_id, title, notes, link, links_json, kind, important, urgent,
                         schedule_kind, start_date, end_date, start_at, end_at,
                         recurrence_json, remind_before_minutes, reminded_for_start_at,
                         completed_at, auto_completed_for_end_at, source_id, external_id,
                         sort_order, created_at, updated_at
                      ) VALUES (
-                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                        ?9, ?10, ?11, ?12, ?13,
-                        ?14, ?15, ?16,
-                        ?17, ?18, ?19, ?20,
-                        ?21, ?22, ?23
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                        ?10, ?11, ?12, ?13, ?14,
+                        ?15, ?16, ?17,
+                        ?18, ?19, ?20, ?21,
+                        ?22, ?23, ?24
                      )",
                     params![
                         t.id,
@@ -1414,6 +1483,7 @@ impl Database {
                         t.title,
                         t.notes,
                         t.link,
+                        resolved_links_json,
                         t.kind,
                         i64::from(t.important),
                         i64::from(t.urgent),
@@ -1486,6 +1556,7 @@ mod tests {
                 title: "Weekly Sync".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Meeting,
                 important: true,
                 urgent: false,
@@ -1521,6 +1592,7 @@ mod tests {
             title: "Old Meeting".into(),
             notes: "".into(),
             link: "".into(),
+            links: None,
             kind: TodoKind::Meeting,
             important: false,
             urgent: false,
@@ -1542,6 +1614,7 @@ mod tests {
                 title: "Upcoming Review".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Meeting,
                 important: true,
                 urgent: true,
@@ -1567,6 +1640,7 @@ mod tests {
             title: None,
             notes: None,
             link: None,
+            links: None,
             kind: None,
             important: None,
             urgent: None,
@@ -1603,6 +1677,7 @@ mod tests {
                 title: "Timed Task".into(),
                 notes: "Initial".into(),
                 link: "https://example.com/spec".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -1623,6 +1698,7 @@ mod tests {
                 title: Some("All-day Task".into()),
                 notes: None,
                 link: None,
+                links: None,
                 kind: None,
                 important: None,
                 urgent: Some(true),
@@ -1660,6 +1736,7 @@ mod tests {
                     notes: "".into(),
                     match_body: String::new(),
                     link: "".into(),
+                    links: Vec::new(),
                     kind: TodoKind::Task,
                     schedule: Schedule::None,
                     important: None,
@@ -1671,6 +1748,7 @@ mod tests {
                     notes: "".into(),
                     match_body: String::new(),
                     link: "".into(),
+                    links: Vec::new(),
                     kind: TodoKind::Task,
                     schedule: Schedule::None,
                     important: None,
@@ -1722,6 +1800,7 @@ mod tests {
                 title: "Project Launch".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: true,
@@ -1736,6 +1815,7 @@ mod tests {
                 title: "Write Docs".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -1753,6 +1833,7 @@ mod tests {
                 title: "Draft API Section".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: false,
                 urgent: false,
@@ -1772,6 +1853,7 @@ mod tests {
             title: None,
             notes: None,
             link: None,
+            links: None,
             kind: None,
             important: None,
             urgent: None,
@@ -1788,6 +1870,7 @@ mod tests {
             title: None,
             notes: None,
             link: None,
+            links: None,
             kind: None,
             important: None,
             urgent: None,
@@ -1805,6 +1888,7 @@ mod tests {
                 title: None,
                 notes: None,
                 link: None,
+                links: None,
                 kind: None,
                 important: None,
                 urgent: None,
@@ -1822,6 +1906,7 @@ mod tests {
                 title: None,
                 notes: None,
                 link: None,
+                links: None,
                 kind: None,
                 important: None,
                 urgent: None,
@@ -1839,6 +1924,7 @@ mod tests {
             title: None,
             notes: None,
             link: None,
+            links: None,
             kind: None,
             important: None,
             urgent: None,
@@ -1864,6 +1950,7 @@ mod tests {
                 title: "Daily Standup".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -1904,6 +1991,7 @@ mod tests {
                 title: "Monthly Bill".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: false,
                 urgent: true,
@@ -1960,6 +2048,7 @@ mod tests {
                 title: "Parent Task".into(),
                 notes: "Keep me".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -1974,6 +2063,7 @@ mod tests {
                 title: "Child Subtask".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: true,
                 urgent: false,
@@ -2043,6 +2133,7 @@ mod tests {
                 title: "Overdue 1".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: false,
                 urgent: false,
@@ -2060,6 +2151,7 @@ mod tests {
                 title: "Overdue 2".into(),
                 notes: "".into(),
                 link: "".into(),
+                links: None,
                 kind: TodoKind::Task,
                 important: false,
                 urgent: false,

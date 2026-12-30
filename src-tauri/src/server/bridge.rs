@@ -23,7 +23,7 @@ pub struct BridgeRequest {
     pub args: Value,
 }
 
-pub async fn version_handler(State(state): State<PushAppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn version_handler(State(state): State<PushAppState>, headers: HeaderMap) -> Response {
     if let Err(resp) = check_auth(&headers, &state.token) {
         return resp;
     }
@@ -56,7 +56,7 @@ fn notify_change(state: &PushAppState) {
     }
 }
 
-pub async fn bridge_handler(
+pub(crate) async fn bridge_handler(
     State(state): State<PushAppState>,
     headers: HeaderMap,
     Json(req): Json<BridgeRequest>,

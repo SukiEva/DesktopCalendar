@@ -931,6 +931,16 @@ fn validate_source_config(
             crate::sync::outlook_local::compile_body_link_regex(pattern)
                 .map_err(|msg| ApiError::from(crate::domain::DomainError::Validation(msg)))?;
         }
+        if let Some(rules_val) = config_json.get("body_link_rules") {
+            let rules: Vec<crate::sync::outlook_local::BodyLinkRule> =
+                serde_json::from_value(rules_val.clone()).map_err(|e| {
+                    ApiError::from(crate::domain::DomainError::Validation(format!(
+                        "Invalid body_link_rules: {e}"
+                    )))
+                })?;
+            crate::sync::outlook_local::compile_body_link_rules(&rules, "")
+                .map_err(|msg| ApiError::from(crate::domain::DomainError::Validation(msg)))?;
+        }
     }
     Ok(())
 }

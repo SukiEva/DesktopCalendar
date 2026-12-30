@@ -462,6 +462,7 @@ fn todo_to_json(todo: &Todo) -> Value {
         "title": todo.title,
         "notes": todo.notes,
         "link": todo.link,
+        "links": todo.links,
         "kind": todo.kind,
         "quadrant": quadrant,
         "important": todo.important,
@@ -649,11 +650,20 @@ fn handle_create_todo(state: &PushAppState, args: Value) -> Value {
         .and_then(Value::as_str)
         .map(str::to_string);
 
+    let links = match args.get("links") {
+        None | Some(Value::Null) => None,
+        Some(lv) => match serde_json::from_value::<Vec<crate::domain::TodoLink>>(lv.clone()) {
+            Ok(v) => Some(v),
+            Err(e) => return tool_err(format!("invalid links: {e}")),
+        },
+    };
+
     let input = CreateTodoInput {
         parent_id,
         title: title.to_string(),
         notes,
         link,
+        links,
         kind,
         important,
         urgent,
@@ -715,12 +725,22 @@ fn handle_update_todo(state: &PushAppState, args: Value) -> Value {
         },
     };
 
+    let links = match args.get("links") {
+        None => None,
+        Some(Value::Null) => Some(Vec::new()),
+        Some(lv) => match serde_json::from_value::<Vec<crate::domain::TodoLink>>(lv.clone()) {
+            Ok(v) => Some(v),
+            Err(e) => return tool_err(format!("invalid links: {e}")),
+        },
+    };
+
     let input = UpdateTodoInput {
         id: id.to_string(),
         parent_id,
         title: args.get("title").and_then(Value::as_str).map(str::to_string),
         notes: args.get("notes").and_then(Value::as_str).map(str::to_string),
         link: args.get("link").and_then(Value::as_str).map(str::to_string),
+        links,
         kind,
         important: args.get("important").and_then(Value::as_bool),
         urgent: args.get("urgent").and_then(Value::as_bool),

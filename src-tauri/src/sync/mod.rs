@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use crate::db::{default_reminder_for, schedule_to_columns, Database};
 use crate::domain::{
-    validate_todo_fields, DomainError, Schedule, SourceId, SyncRule, SyncRuleField,
-    SyncRuleKindFilter, SyncRuleMatchMode, SyncRuleRemindAction, TodoKind,
+    merge_external_and_local_links, normalize_and_validate_links, validate_todo_fields,
+    DomainError, Schedule, SourceId, SyncRule, SyncRuleField, SyncRuleKindFilter,
+    SyncRuleMatchMode, SyncRuleRemindAction, TodoKind, TodoLink,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +204,8 @@ pub struct ExternalTodo {
     #[serde(default)]
     pub link: String,
     #[serde(default)]
+    pub links: Vec<TodoLink>,
+    #[serde(default)]
     pub kind: TodoKind,
     pub schedule: Schedule,
     pub important: Option<bool>,
@@ -362,7 +365,15 @@ impl SyncEngine {
             if item.external_id.trim().is_empty() {
                 return Err(DomainError::Validation("external_id cannot be empty".into()));
             }
-            validate_todo_fields(&item.title, &item.link, item.kind, &item.schedule, None)?;
+            let (primary_link, _) = normalize_and_validate_links(
+                &item.link,
+                if item.links.is_empty() {
+                    None
+                } else {
+                    Some(&item.links)
+                },
+            )?;
+            validate_todo_fields(&item.title, &primary_link, item.kind, &item.schedule, None)?;
         }
 
         let settings = db.get_settings()?;
@@ -380,6 +391,26 @@ impl SyncEngine {
                 seen_external_ids.insert(item.external_id.as_str());
                 let (sk, sd, ed, sa, ea) = schedule_to_columns(&item.schedule);
 
+                let (incoming_primary_link, incoming_links) = normalize_and_validate_links(
+                    &item.link,
+                    if item.links.is_empty() {
+                        None
+                    } else {
+                        Some(&item.links)
+                    },
+                )?;
+                let incoming_links_haystack = incoming_links
+                    .iter()
+                    .map(|l| {
+                        if l.label.is_empty() {
+                            l.url.clone()
+                        } else {
+                            format!("{} {}", l.label, l.url)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+
                 #[allow(clippy::type_complexity)]
                 let existing: Option<(
                     String,
@@ -394,11 +425,12 @@ impl SyncEngine {
                     Option<i64>,
                     Option<i64>,
                     String,
+                    Option<String>,
                 )> = tx
                     .query_row(
                         "SELECT id, title, kind, schedule_kind, start_date, end_date,
                                 start_at, end_at, completed_at, auto_completed_for_end_at,
-                                remind_before_minutes, link
+                                remind_before_minutes, link, links_json
                          FROM todos
                          WHERE source_id = ?1 AND external_id = ?2",
                         params![source_id, item.external_id],
@@ -416,6 +448,7 @@ impl SyncEngine {
                                 r.get(9)?,
                                 r.get(10)?,
                                 r.get(11)?,
+                                r.get(12)?,
                             ))
                         },
                     )
@@ -430,7 +463,7 @@ impl SyncEngine {
                             item.kind,
                             item.title.trim(),
                             &item.notes,
-                            item.link.trim(),
+                            &incoming_links_haystack,
                             &item.match_body,
                         );
                         let mut important = item.important.unwrap_or(default_important);
@@ -455,18 +488,20 @@ impl SyncEngine {
                             }
                         }
 
+                        let links_json = serde_json::to_string(&incoming_links)?;
                         tx.execute(
                             "INSERT INTO todos (
-                                id, title, notes, link, kind, important, urgent,
+                                id, title, notes, link, links_json, kind, important, urgent,
                                 schedule_kind, start_date, end_date, start_at, end_at,
                                 remind_before_minutes, source_id, external_id,
                                 created_at, updated_at
-                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                             params![
                                 id,
                                 item.title.trim(),
                                 item.notes,
-                                item.link.trim(),
+                                incoming_primary_link,
+                                links_json,
                                 item.kind.as_str(),
                                 i64::from(important),
                                 i64::from(urgent),
@@ -497,10 +532,8 @@ impl SyncEngine {
                         auto_completed_for_end_at,
                         old_remind,
                         old_link,
+                        old_links_raw,
                     )) => {
-                        // Upstream owns: title, kind, schedule.
-                        // Local keeps: important, urgent, completed_at, remind_before_minutes, notes.
-                        // Exception: if a meeting was ONLY auto-completed and is rescheduled into the future, reopen it.
                         let should_reopen = completed_at.is_some()
                             && old_ea.is_some()
                             && auto_completed_for_end_at == old_ea
@@ -510,12 +543,23 @@ impl SyncEngine {
                         let clear_reminder = !matches!(item.schedule, Schedule::Timed { .. });
                         let next_remind = if clear_reminder { None } else { old_remind };
                         let incoming_title = item.title.trim();
-                        let incoming_link = item.link.trim();
-                        let next_link = if !incoming_link.is_empty() {
-                            incoming_link
-                        } else {
-                            old_link.as_str()
-                        };
+
+                        let mut old_links: Vec<TodoLink> = old_links_raw
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<Vec<TodoLink>>(s).ok())
+                            .unwrap_or_default();
+                        if old_links.is_empty() && !old_link.trim().is_empty() {
+                            old_links.push(TodoLink {
+                                label: String::new(),
+                                url: old_link.trim().to_string(),
+                            });
+                        }
+                        let (next_link, next_links) = merge_external_and_local_links(
+                            &old_links,
+                            &old_link,
+                            &incoming_links,
+                        );
+                        let next_links_json = serde_json::to_string(&next_links)?;
 
                         let unchanged = old_title == incoming_title
                             && old_kind == item.kind.as_str()
@@ -526,7 +570,8 @@ impl SyncEngine {
                             && old_ea == ea
                             && completed_at == next_completed
                             && old_remind == next_remind
-                            && old_link == next_link;
+                            && old_link == next_link
+                            && old_links == next_links;
 
                         if unchanged {
                             continue;
@@ -544,7 +589,8 @@ impl SyncEngine {
                                  completed_at = ?9,
                                  remind_before_minutes = ?10,
                                  link = ?11,
-                                 updated_at = ?12
+                                 links_json = ?12,
+                                 updated_at = ?13
                              WHERE id = ?1",
                             params![
                                 todo_id,
@@ -558,6 +604,7 @@ impl SyncEngine {
                                 next_completed,
                                 next_remind,
                                 next_link,
+                                next_links_json,
                                 now,
                             ],
                         )?;
@@ -613,11 +660,12 @@ impl SyncEngine {
         db.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let mut stmt = tx.prepare(
-                "SELECT id, source_id, kind, title, notes, link, schedule_kind,
+                "SELECT id, source_id, kind, title, notes, link, links_json, schedule_kind,
                         important, urgent, remind_before_minutes
                  FROM todos
                  WHERE source_id IS NOT NULL AND completed_at IS NULL",
             )?;
+            #[allow(clippy::type_complexity)]
             let rows: Vec<(
                 String,
                 String,
@@ -625,6 +673,7 @@ impl SyncEngine {
                 String,
                 String,
                 String,
+                Option<String>,
                 String,
                 i64,
                 i64,
@@ -642,6 +691,7 @@ impl SyncEngine {
                         r.get(7)?,
                         r.get(8)?,
                         r.get(9)?,
+                        r.get(10)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -654,6 +704,7 @@ impl SyncEngine {
                 title,
                 notes,
                 link,
+                links_raw,
                 schedule_kind,
                 old_imp,
                 old_urg,
@@ -665,13 +716,32 @@ impl SyncEngine {
                 } else {
                     TodoKind::Task
                 };
+                let parsed_links: Vec<TodoLink> = links_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Vec<TodoLink>>(s).ok())
+                    .unwrap_or_default();
+                let links_haystack = if parsed_links.is_empty() {
+                    link
+                } else {
+                    parsed_links
+                        .iter()
+                        .map(|l| {
+                            if l.label.is_empty() {
+                                l.url.clone()
+                            } else {
+                                format!("{} {}", l.label, l.url)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
                 let Some(hit) = match_compiled_sync_rules(
                     &compiled_rules,
                     &source_id,
                     kind,
                     &title,
                     &notes,
-                    &link,
+                    &links_haystack,
                     "",
                 ) else {
                     continue;
@@ -745,6 +815,7 @@ mod tests {
                 notes: "Initial agenda".into(),
                 match_body: String::new(),
                 link: "https://meet.example.com/design".into(),
+                links: Vec::new(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 3600,
@@ -759,6 +830,7 @@ mod tests {
                 notes: "".into(),
                 match_body: String::new(),
                 link: "".into(),
+                links: Vec::new(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 10800,
@@ -781,6 +853,7 @@ mod tests {
             title: None,
             notes: Some("My local prep notes".into()),
             link: None,
+            links: None,
             kind: None,
             important: Some(true),
             urgent: Some(true),
@@ -797,6 +870,7 @@ mod tests {
             notes: "Overwrite attempt".into(),
             match_body: String::new(),
             link: "".into(),
+            links: Vec::new(),
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
                 start_at: now + 5400,
@@ -867,6 +941,7 @@ mod tests {
                 notes: "".into(),
                 match_body: String::new(),
                 link: "".into(),
+                links: Vec::new(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 7200,
@@ -881,6 +956,7 @@ mod tests {
                 notes: "".into(),
                 match_body: String::new(),
                 link: "".into(),
+                links: Vec::new(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 14400,
@@ -895,6 +971,7 @@ mod tests {
                 notes: "".into(),
                 match_body: String::new(),
                 link: "".into(),
+                links: Vec::new(),
                 kind: TodoKind::Meeting,
                 schedule: Schedule::Timed {
                     start_at: now + 21600,
@@ -990,6 +1067,7 @@ mod tests {
             notes: "Room 302".into(),
             match_body: "议题：讨论 Project Alpha 上线风险\nTeams 链接...".into(),
             link: "".into(),
+            links: Vec::new(),
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
                 start_at: now + 3600,
@@ -1036,6 +1114,7 @@ mod tests {
             notes: "".into(),
             match_body: String::new(),
             link: "https://meet.example.com/standup".into(),
+            links: Vec::new(),
             kind: TodoKind::Meeting,
             schedule: Schedule::Timed {
                 start_at: now + 3600,
@@ -1065,5 +1144,102 @@ mod tests {
         )
         .unwrap();
         assert_eq!((r2.created, r2.updated, r2.deleted), (0, 0, 0));
+    }
+
+    #[test]
+    fn unidirectional_sync_preserves_local_extra_links() {
+        let db = Database::open_in_memory().unwrap();
+        let src = db
+            .create_source(crate::domain::CreateSourceInput {
+                name: "Calendar".into(),
+                source_type: crate::domain::SourceType::Ics,
+                enabled: true,
+                config_json: serde_json::json!({}),
+            })
+            .unwrap();
+        let now = Utc::now().timestamp();
+        let first = vec![ExternalTodo {
+            external_id: "evt-multi-link".into(),
+            title: "Design Sync".into(),
+            notes: "".into(),
+            match_body: "".into(),
+            link: "https://meet.example.com/v1".into(),
+            links: vec![TodoLink {
+                label: "会议".into(),
+                url: "https://meet.example.com/v1".into(),
+            }],
+            kind: TodoKind::Meeting,
+            schedule: Schedule::Timed {
+                start_at: now + 3600,
+                end_at: Some(now + 5400),
+            },
+            important: None,
+            urgent: None,
+        }];
+        SyncEngine::apply_payload(&db, &src.id, SyncPayload::FullSnapshot(first), false, false)
+            .unwrap();
+
+        // User adds a local PRD link in DesktopCalendar
+        let todo = db.list_todos(true).unwrap().pop().unwrap();
+        db.update_todo(UpdateTodoInput {
+            id: todo.id.clone(),
+            parent_id: None,
+            title: None,
+            notes: None,
+            link: None,
+            links: Some(vec![
+                TodoLink {
+                    label: "会议".into(),
+                    url: "https://meet.example.com/v1".into(),
+                },
+                TodoLink {
+                    label: "PRD".into(),
+                    url: "https://docs.example.com/prd".into(),
+                },
+            ]),
+            kind: None,
+            important: None,
+            urgent: None,
+            schedule: None,
+            recurrence: None,
+            remind_before_minutes: None,
+        })
+        .unwrap();
+
+        // Upstream updates meeting link to v2
+        let second = vec![ExternalTodo {
+            external_id: "evt-multi-link".into(),
+            title: "Design Sync".into(),
+            notes: "".into(),
+            match_body: "".into(),
+            link: "https://meet.example.com/v2".into(),
+            links: vec![TodoLink {
+                label: "会议".into(),
+                url: "https://meet.example.com/v2".into(),
+            }],
+            kind: TodoKind::Meeting,
+            schedule: Schedule::Timed {
+                start_at: now + 3600,
+                end_at: Some(now + 5400),
+            },
+            important: None,
+            urgent: None,
+        }];
+        let r = SyncEngine::apply_payload(
+            &db,
+            &src.id,
+            SyncPayload::FullSnapshot(second),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(r.updated, 1);
+
+        let after = db.list_todos(true).unwrap().pop().unwrap();
+        assert_eq!(after.link, "https://meet.example.com/v2");
+        assert_eq!(after.links.len(), 2);
+        assert_eq!(after.links[0].url, "https://meet.example.com/v2");
+        assert_eq!(after.links[1].label, "PRD");
+        assert_eq!(after.links[1].url, "https://docs.example.com/prd");
     }
 }

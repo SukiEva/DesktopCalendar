@@ -5,7 +5,7 @@ use chrono::{DateTime, NaiveDate};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ETAG, IF_NONE_MATCH};
 use serde::Deserialize;
 
-use crate::domain::{Schedule, TodoKind};
+use crate::domain::{Schedule, TodoKind, TodoLink};
 use crate::sync::{ExternalTodo, FetchOutcome, SourceError, SyncContext, SyncPayload, TodoSource};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -40,6 +40,8 @@ pub struct ExternalTodoWire {
     pub notes: String,
     #[serde(default)]
     pub link: String,
+    #[serde(default)]
+    pub links: Vec<TodoLink>,
     #[serde(default)]
     pub kind: TodoKind,
     pub schedule: ScheduleWire,
@@ -106,12 +108,28 @@ impl ExternalTodoWire {
             },
         };
 
+        let mut links = self.links;
+        if !self.link.trim().is_empty() && !links.iter().any(|l| l.url.trim() == self.link.trim()) {
+            links.insert(
+                0,
+                TodoLink {
+                    label: String::new(),
+                    url: self.link.trim().to_string(),
+                },
+            );
+        }
+        let primary_link = links
+            .first()
+            .map(|l| l.url.trim().to_string())
+            .unwrap_or_else(|| self.link.trim().to_string());
+
         Ok(ExternalTodo {
             external_id: self.external_id,
             title: self.title,
             notes: self.notes,
             match_body: String::new(),
-            link: self.link,
+            link: primary_link,
+            links,
             kind: self.kind,
             schedule,
             important: self.important,
