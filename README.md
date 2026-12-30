@@ -132,6 +132,20 @@ claude mcp add --transport http desktop-calendar http://127.0.0.1:17890/mcp \
 
 ---
 
+## PecoFence 桌面围栏集成（Windows）
+
+如果你在 Windows 上使用 [PecoFence](https://github.com/DayuanJiang/PecoFence)（需 `0.5.6+`），可以直接将完整的桌面日历界面（月历、四象限、待办列表、拖拽、日历源与主题）嵌入到 PecoFence 围栏中运行：
+
+1. 安装或解压 Windows 版 **桌面日历**（安装包与便携版均已内置 `pecofence-plugin/` 插件目录）；
+2. 打开桌面日历 **设置 → AI 与集成**，开启 **本机连接服务**（保持默认端口 `17890`）并复制访问密钥；
+3. （推荐）在 **设置 → 通用** 中开启 **启动时静默最小化到托盘**，让桌面日历仅在后台负责数据同步、提醒与本机服务，界面完全交由 PecoFence 围栏承载；
+4. 在桌面日历 **设置 → AI 与集成** 中点击 **打开插件目录** 获取路径，然后打开 PecoFence **设置 → 小工具 → 加载本地插件…** 选择该 `pecofence-plugin` 目录；
+5. 右键该围栏 → **插件设置**，粘贴上方复制的访问密钥即可使用。
+
+> 源码开发时可运行 `pnpm build:pecofence` 在仓库根目录生成 `dist-pecofence/` 插件目录供 PecoFence 本地加载测试。
+
+---
+
 ## 文档索引
 
 所有文档均已托管于 **[在线文档中心](https://calendar.sukiu.top/docs/)**（支持暗/亮主题、右侧目录导航与代码块一键复制），也可直接阅读仓库 Markdown 源文件：
